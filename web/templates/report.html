@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -42,10 +43,8 @@
       line-height: 1.5;
       min-height: 100vh;
       overflow-x: hidden;
-      background-image: 
-        radial-gradient(circle at 15% 10%, rgba(99, 102, 241, 0.12) 0%, transparent 40%),
-        radial-gradient(circle at 85% 20%, rgba(139, 92, 246, 0.1) 0%, transparent 35%),
-        radial-gradient(circle at 50% 90%, rgba(16, 185, 129, 0.06) 0%, transparent 45%);
+      background-image:
+        radial-gradient(circle at 20% 0%, rgba(99, 102, 241, 0.08) 0%, transparent 50%);
       background-attachment: fixed;
     }
 
@@ -67,14 +66,6 @@
       margin-bottom: 28px;
       position: relative;
       overflow: hidden;
-    }
-
-    .hero::before {
-      content: '';
-      position: absolute;
-      top: 0; left: 0; right: 0;
-      height: 3px;
-      background: linear-gradient(90deg, #6366f1, #8b5cf6, #ec4899, #10b981);
     }
 
     .hero-top {
@@ -179,16 +170,21 @@
       margin-bottom: 36px;
       padding: 12px 4px;
       margin: -12px -4px 36px -4px;
-      overflow-x: auto; /* Allow scrolling if screen is too narrow */
-      scrollbar-width: none; /* Firefox */
+      overflow-x: auto;
+      /* Allow scrolling if screen is too narrow */
+      scrollbar-width: none;
+      /* Firefox */
     }
+
     .kpi-grid::-webkit-scrollbar {
-      display: none; /* Chrome/Safari/Edge */
+      display: none;
+      /* Chrome/Safari/Edge */
     }
 
     .kpi-card {
       flex: 1;
-      min-width: 0; /* Let flex items compress */
+      min-width: 0;
+      /* Let flex items compress */
       background: linear-gradient(145deg, rgba(30, 41, 59, 0.6) 0%, rgba(15, 23, 42, 0.4) 100%);
       border: 1px solid rgba(255, 255, 255, 0.08);
       box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.05);
@@ -203,7 +199,10 @@
     .kpi-card::before {
       content: '';
       position: absolute;
-      top: 0; left: 0; right: 0; height: 2px;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
       background: linear-gradient(90deg, transparent, rgba(99, 102, 241, 0.5), transparent);
       opacity: 0;
       transition: opacity 0.3s ease;
@@ -241,7 +240,7 @@
       display: flex;
       align-items: baseline;
       gap: 6px;
-      text-shadow: 0 2px 10px rgba(0,0,0,0.3);
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
       white-space: nowrap;
     }
 
@@ -259,7 +258,7 @@
       background: linear-gradient(135deg, rgba(244, 63, 94, 0.1), rgba(15, 23, 42, 0.6));
       box-shadow: 0 4px 20px rgba(244, 63, 94, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.05);
     }
-    
+
     .kpi-card.bugs-card::before {
       background: linear-gradient(90deg, transparent, rgba(244, 63, 94, 0.6), transparent);
     }
@@ -334,8 +333,15 @@
     }
 
     @keyframes fadeIn {
-      from { opacity: 0; transform: translateY(6px); }
-      to { opacity: 1; transform: translateY(0); }
+      from {
+        opacity: 0;
+        transform: translateY(6px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
     }
 
     /* Section 1: Bugs Locker */
@@ -393,7 +399,9 @@
     }
 
     @media (max-width: 900px) {
-      .bug-body { grid-template-columns: 1fr; }
+      .bug-body {
+        grid-template-columns: 1fr;
+      }
     }
 
     .bug-field {
@@ -558,9 +566,19 @@
     }
 
     @keyframes pulseHighlight {
-      0% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.8); border-color: #f43f5e; }
-      50% { box-shadow: 0 0 0 14px rgba(244, 63, 94, 0); border-color: #f43f5e; }
-      100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
+      0% {
+        box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.8);
+        border-color: #f43f5e;
+      }
+
+      50% {
+        box-shadow: 0 0 0 14px rgba(244, 63, 94, 0);
+        border-color: #f43f5e;
+      }
+
+      100% {
+        box-shadow: 0 0 0 0 rgba(244, 63, 94, 0);
+      }
     }
 
     .highlight-pulse {
@@ -590,7 +608,8 @@
 
     .zoom-hint {
       position: absolute;
-      bottom: 8px; right: 8px;
+      bottom: 8px;
+      right: 8px;
       background: rgba(0, 0, 0, 0.7);
       color: #fff;
       font-size: 11px;
@@ -653,9 +672,11 @@
       margin: 4px 0;
       border-left: 1px dashed rgba(99, 102, 241, 0.3);
     }
+
     .page-tree-node {
       margin: 6px 0;
     }
+
     .node-content {
       display: flex;
       align-items: center;
@@ -665,14 +686,17 @@
       border: 1px solid rgba(255, 255, 255, 0.05);
       transition: background 0.2s;
     }
+
     .node-content:hover {
       background: rgba(99, 102, 241, 0.15);
       border-color: rgba(99, 102, 241, 0.3);
     }
+
     .node-icon {
       margin-right: 10px;
       font-size: 14px;
     }
+
     .node-text {
       color: #cbd5e1;
       font-size: 13px;
@@ -691,7 +715,8 @@
       flex-wrap: wrap;
     }
 
-    .pagination-bar select, .pagination-bar input {
+    .pagination-bar select,
+    .pagination-bar input {
       background: var(--bg-surface);
       border: 1px solid rgba(255, 255, 255, 0.1);
       color: var(--text-muted);
@@ -818,14 +843,55 @@
       border: 1px solid rgba(255, 255, 255, 0.2);
     }
 
-    .action-tag.click, .action-tag.action { background: var(--primary-glow); color: #c7d2fe; border: 1px solid rgba(99, 102, 241, 0.4); }
-    .action-tag.hover { background: var(--cyan-bg); color: #a5f3fc; border: 1px solid rgba(6, 182, 212, 0.4); }
-    .action-tag.wait, .action-tag.wait_for { background: var(--amber-bg); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.4); }
-    .action-tag.finish { background: var(--emerald-bg); color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.4); }
-    .action-tag.input { background: var(--cyan-bg); color: #a5f3fc; border: 1px solid rgba(6, 182, 212, 0.4); }
-    .action-tag.assert { background: rgba(168, 85, 247, 0.15); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); }
-    .action-tag.api_assert { background: rgba(236, 72, 153, 0.15); color: #fbcfe8; border: 1px solid rgba(236, 72, 153, 0.4); }
-    .action-tag.freeze_check { background: rgba(56, 189, 248, 0.15); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.4); }
+    .action-tag.click,
+    .action-tag.action {
+      background: var(--primary-glow);
+      color: #c7d2fe;
+      border: 1px solid rgba(99, 102, 241, 0.4);
+    }
+
+    .action-tag.hover {
+      background: var(--cyan-bg);
+      color: #a5f3fc;
+      border: 1px solid rgba(6, 182, 212, 0.4);
+    }
+
+    .action-tag.wait,
+    .action-tag.wait_for {
+      background: var(--amber-bg);
+      color: #fde68a;
+      border: 1px solid rgba(245, 158, 11, 0.4);
+    }
+
+    .action-tag.finish {
+      background: var(--emerald-bg);
+      color: #a7f3d0;
+      border: 1px solid rgba(16, 185, 129, 0.4);
+    }
+
+    .action-tag.input {
+      background: var(--cyan-bg);
+      color: #a5f3fc;
+      border: 1px solid rgba(6, 182, 212, 0.4);
+    }
+
+    .action-tag.assert {
+      background: rgba(168, 85, 247, 0.15);
+      color: #d8b4fe;
+      border: 1px solid rgba(168, 85, 247, 0.4);
+    }
+
+    .action-tag.api_assert {
+      background: rgba(236, 72, 153, 0.15);
+      color: #fbcfe8;
+      border: 1px solid rgba(236, 72, 153, 0.4);
+    }
+
+    .action-tag.freeze_check {
+      background: rgba(56, 189, 248, 0.15);
+      color: #bae6fd;
+      border: 1px solid rgba(56, 189, 248, 0.4);
+    }
 
     .path-crumb {
       font-size: 12px;
@@ -899,48 +965,58 @@
       transition: all 0.2s ease;
       font-weight: 500;
     }
+
     .top-filter-btn:hover {
       background: rgba(59, 130, 246, 0.2);
       color: #93c5fd;
       border-color: rgba(59, 130, 246, 0.3);
     }
+
     .top-filter-btn.active {
       background: #2563eb;
       color: #ffffff;
       border-color: #3b82f6;
       box-shadow: 0 0 12px rgba(37, 99, 235, 0.4);
     }
+
     .top-line {
       padding: 2px 6px;
       border-radius: 4px;
       transition: background 0.15s ease;
     }
+
     .top-line:hover {
       background: rgba(255, 255, 255, 0.04);
     }
+
     .top-l1 {
       color: #38bdf8;
       font-weight: 700;
       font-size: 14px;
       margin-top: 8px;
     }
+
     .top-l2 {
       color: #a78bfa;
       font-weight: 600;
       font-size: 13.5px;
       margin-top: 4px;
     }
+
     .top-modal {
       color: #f43f5e;
       font-weight: 600;
     }
+
     .top-chart {
       color: #34d399;
       font-weight: 500;
     }
+
     .top-control {
       color: #cbd5e1;
     }
+
     .top-tab {
       color: #fbbf24;
       font-weight: 500;
@@ -962,7 +1038,8 @@
       margin-top: 16px;
     }
 
-    .api-table th, .api-table td {
+    .api-table th,
+    .api-table td {
       padding: 12px 16px;
       text-align: left;
       border-bottom: 1px solid var(--border-subtle);
@@ -1045,16 +1122,19 @@
       cursor: pointer;
       transition: all 0.2s;
     }
+
     .top-filter-btn:hover {
       color: #fff;
       border-color: rgba(99, 102, 241, 0.5);
     }
+
     .top-filter-btn.active {
       background: rgba(99, 102, 241, 0.25);
       border-color: var(--primary);
       color: #c7d2fe;
       font-weight: 600;
     }
+
     .top-line {
       transition: background 0.15s;
       border-radius: 4px;
@@ -1062,30 +1142,37 @@
       font-family: var(--font-mono);
       font-size: 13px;
     }
+
     .top-line:hover {
       background: rgba(255, 255, 255, 0.05);
     }
+
     .top-l1 {
       color: #818cf8;
       font-weight: 700;
       font-size: 14px;
       margin-top: 10px;
     }
+
     .top-l2 {
       color: #38bdf8;
       font-weight: 600;
     }
+
     .top-modal {
       color: #f472b6;
       font-weight: 500;
     }
+
     .top-chart {
       color: #34d399;
       font-weight: 500;
     }
+
     .top-control {
       color: #cbd5e1;
     }
+
     .top-tab {
       color: #fbbf24;
     }
@@ -1093,7 +1180,10 @@
     /* Image Modal Lightbox */
     .lightbox-modal {
       position: fixed;
-      top: 0; left: 0; right: 0; bottom: 0;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
       background: rgba(0, 0, 0, 0.88);
       backdrop-filter: blur(8px);
       display: none;
@@ -1165,7 +1255,7 @@
       flex-direction: column;
       gap: 12px;
     }
-    
+
     .back-btn {
       display: inline-flex;
       justify-content: center;
@@ -1236,270 +1326,305 @@
       display: flex;
       justify-content: space-between;
     }
-    
+
     .main-content {
       flex: 1;
-      min-width: 0; /* prevent flex blowout */
+      min-width: 0;
+      /* prevent flex blowout */
       overflow-y: auto;
     }
-
   </style>
   <script src="{{ hub_root_rel }}runs_data.js"></script>
 </head>
+
 <body>
 
-<div class="layout-wrapper">
-  <!-- Left Sidebar -->
-  <div class="sidebar">
-    <div class="sidebar-header">
-      <a href="/?from_report=1" id="visionPlatformJumpBtn" target="_blank" class="back-btn" style="background: linear-gradient(135deg, rgba(0, 210, 255, 0.2), rgba(58, 123, 213, 0.2)); border: 1px solid #00d2ff; color: #00d2ff; font-weight: 700; margin-bottom: 8px;">
-        <span style="font-size: 16px;">⚡</span> 进入 AI 自动化测试平台
-      </a>
-      <a href="{{ hub_root_rel }}index.html" class="back-btn">
-        <span style="font-size: 16px;">⬅️</span> 返回测试报告平台
-      </a>
-      <div style="font-size: 14px; font-weight: 700; color: #fff; margin-top: 8px;">📋 历史测试报告导航</div>
+  <div class="layout-wrapper">
+    <!-- Left Sidebar -->
+    <div class="sidebar">
+      <div class="sidebar-header">
+        <a href="/?from_report=1" id="visionPlatformJumpBtn" target="_blank" class="back-btn"
+          style="background: linear-gradient(135deg, rgba(0, 210, 255, 0.2), rgba(58, 123, 213, 0.2)); border: 1px solid #00d2ff; color: #00d2ff; font-weight: 700; margin-bottom: 8px;">
+          <span style="font-size: 16px;">⚡</span> 进入 AI 自动化测试平台
+        </a>
+        <a href="{{ hub_root_rel }}index.html" class="back-btn">
+          <span style="font-size: 16px;">⬅️</span> 返回测试报告平台
+        </a>
+        <div style="font-size: 14px; font-weight: 700; color: #fff; margin-top: 8px;">📋 历史测试报告导航</div>
+      </div>
+      <div class="sidebar-list" id="sidebarList">
+        <!-- Dynamically populated by JS -->
+      </div>
     </div>
-    <div class="sidebar-list" id="sidebarList">
-      <!-- Dynamically populated by JS -->
-    </div>
-  </div>
 
-  <!-- Main Content -->
-  <div class="main-content">
-    <div class="container">
-    
-    <!-- Hero Header -->
-    <div class="hero">
-      <div class="hero-top">
-        <div class="hero-title-group">
-          <h1>
-            <span>{{ hero_title }}</span>
-            <span class="badge">{{ badge_text }}</span>
-          </h1>
-          <div class="run-id-group">
-            <div class="run-id-pill">
-              <span>🏷️ Run ID:</span> <strong style="color: #cbd5e1;">{{ data['run_id'] }}</strong>
+    <!-- Main Content -->
+    <div class="main-content">
+      <div class="container">
+
+        <!-- Hero Header -->
+        <div class="hero">
+          <div class="hero-top">
+            <div class="hero-title-group">
+              <h1>
+                <span>{{ hero_title }}</span>
+                <span class="badge">{{ badge_text }}</span>
+              </h1>
+              <div class="run-id-group">
+                <div class="run-id-pill">
+                  <span>🏷️ Run ID:</span> <strong style="color: #cbd5e1;">{{ data['run_id'] }}</strong>
+                </div>
+                <div class="run-id-pill">
+                  <span>🕒 起止时间:</span> <strong style="color: #cbd5e1;">{{ time_display_html }}</strong>
+                </div>
+                {{ env_pill_html }}
+              </div>
             </div>
-            <div class="run-id-pill">
-              <span>🕒 起止时间:</span> <strong style="color: #cbd5e1;">{{ time_display_html }}</strong>
-            </div>
-            {{ env_pill_html }}
-          </div>
-        </div>
 
-        <div class="hero-meta" {{ hero_meta_style }}>
-          <div class="meta-chip" style="background: rgba(99, 102, 241, 0.15); border-color: rgba(99, 102, 241, 0.3);">
-            <span>🎯 预期最大步数:</span> <strong style="color: #a5b4fc;">{{ data['kpi'].get('max_steps', '-') }}</strong>
-          </div>
-          <div class="meta-chip" style="background: rgba(236, 72, 153, 0.15); border-color: rgba(236, 72, 153, 0.3);">
-            <span>⏳ 预期运行时长:</span> <strong style="color: #f9a8d4;">{{ data['kpi'].get('max_time', '-') }}</strong>
-          </div>
-        </div>
-      </div>
-
-      <div class="macro-objective-box">
-        <div class="label">宏观目标</div>
-        <div>{{ macro_objective_escaped }}</div>
-      </div>
-    </div>
-
-    <!-- KPI Grid -->
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">⏱️ 实际耗时</div>
-        <div class="kpi-value">{{ data['duration'] }}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">🎯 实际执行步数</div>
-        <div class="kpi-value">{{ data['kpi']['total_steps'] }} <span class="sub">步</span></div>
-      </div>
-      <div class="kpi-card" {{ planner_kpi_style_attr }}>
-        <div class="kpi-label">🧠 Planner 规划轮次</div>
-        <div class="kpi-value">{{ data['kpi']['planner_phases'] }} <span class="sub">轮</span></div>
-      </div>
-      <div class="kpi-card" {{ pass_rate_kpi_style_attr }}>
-        <div class="kpi-label">✅ 测试断言通过率</div>
-        <div class="kpi-value">{{ pass_rate }}</div>
-      </div>
-      <div class="kpi-card bugs-card" onclick="switchTab('tab-bugs')" style="cursor: pointer;" title="点击直达缺陷证据库">
-        <div class="kpi-label">🐞 捕获缺陷</div>
-        <div class="kpi-value">{{ data['kpi']['bugs_count'] }} <span class="sub">个独立缺陷</span>{% if data['kpi'].get('total_bug_hits', 0) > data['kpi']['bugs_count'] %}<span style="font-size: 13px; color: #f43f5e; font-weight: 600; margin-left: 2px;">({{ data['kpi']['total_bug_hits'] }}次触发)</span>{% endif %}</div>
-        <div style="font-size: 11px; margin-top: 6px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
-          <span style="color: {% if data['kpi'].get('active_bugs_count', 0) > 0 %}#f43f5e; font-weight: 700;{% else %}#94a3b8;{% endif %}">{{ data['kpi'].get('active_bugs_count', 0) }} 待处理激活</span>
-          <span style="color: var(--text-dim);">·</span>
-          <span style="color: #94a3b8;">{{ data['kpi'].get('bug_status_counts', {}).get('误报', 0) }} 误报</span>
-          <span style="color: var(--text-dim);">·</span>
-          <span style="color: #60a5fa;">{{ data['kpi'].get('bug_status_counts', {}).get('已提单', 0) }} 已提单</span>
-          {% if data['kpi'].get('bug_status_counts', {}).get('已关闭', 0) > 0 %}
-          <span style="color: var(--text-dim);">·</span>
-          <span style="color: #64748b;">{{ data['kpi'].get('bug_status_counts', {}).get('已关闭', 0) }} 已关闭</span>
-          {% endif %}
-        </div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">🗺️ 触达业务页面</div>
-        <div class="kpi-value">{{ data['kpi']['page_scopes_count'] }}<span style="font-size: 24px; color: #64748b; margin-left: 2px;">/{{ data['kpi'].get('total_menus_count', 33) }}</span> <span class="sub" style="margin-left: 6px;">({{ page_coverage_rate_str }}%)</span></div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">🌐 拦截业务接口</div>
-        <div class="kpi-value">{{ data['kpi']['apis_count'] }} <span class="sub">个 API 报文</span></div>
-      </div>
-    </div>
-
-    <!-- Navigation Tabs -->
-    <div class="tabs-bar">
-      <button class="tab-btn active" onclick="switchTab('tab-timeline')">
-        {{ timeline_tab_name }} <span class="counter">{{ data['kpi']['total_steps'] }}</span>
-      </button>
-      <button class="tab-btn" onclick="switchTab('tab-bugs')">
-        🐞 缺陷证据库 <span class="counter" style="background:{% if data['kpi'].get('active_bugs_count', 0) > 0 %}#f43f5e{% else %}#64748b{% endif %};color:#fff;">{{ data['kpi']['bugs_count'] }}</span>
-      </button>
-      <button class="tab-btn" onclick="switchTab('tab-topology')" style="{{ tab_topology_style }}">
-        🌳 纯 Markdown 组件树
-      </button>
-      <button class="tab-btn" onclick="switchTab('tab-api')">
-        🌐 底层接口池 <span class="counter">{{ data['kpi']['apis_count'] }}</span>
-      </button>
-      <button class="tab-btn" onclick="switchTab('tab-yaml')" style="{{ tab_yaml_style }}">
-        📝 回归用例 <span class="counter">{{ data['kpi']['yaml_steps_count'] }} 步</span>
-      </button>
-    </div>
-
-    <!-- Tab 1: Timeline Steps -->
-    <div id="tab-timeline" class="tab-pane active">
-      <div class="timeline-filter-bar">
-        <div class="filter-btn-group">
-          <button class="filter-pill active" onclick="filterSteps('all')">全部 ({{ data['kpi']['total_steps'] }})</button>
-          <button class="filter-pill" onclick="filterSteps('bugs')">仅看报错 ({{ data['kpi']['bugs_count'] }})</button>
-        </div>
-        <input type="text" id="stepSearch" class="search-box" placeholder="搜索步骤目标、路径或思维链..." oninput="handleSearch()">
-      </div>
-
-      <div id="stepsContainer" class="steps-list"></div>
-
-      <div id="stepsPaginationControls" class="pagination-bar"></div>
-    </div>
-
-    <!-- Tab 2: Bugs Locker -->
-    <div id="tab-bugs" class="tab-pane">
-      <!-- AI 智能查重与高频聚合态势横幅 -->
-      <div style="margin-bottom: 16px; background: linear-gradient(135deg, rgba(30,41,59,0.7) 0%, rgba(15,23,42,0.6) 100%); border: 1px solid rgba(244,63,94,0.3); border-radius: 12px; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; box-shadow: 0 4px 16px rgba(0,0,0,0.2);">
-        <div style="display: flex; align-items: center; gap: 12px;">
-          <div style="width: 38px; height: 38px; border-radius: 8px; background: rgba(244,63,94,0.15); border: 1px solid rgba(244,63,94,0.3); display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0;">
-            🛡️
-          </div>
-          <div>
-            <div style="font-weight: 700; color: #f1f5f9; font-size: 13px; display: flex; align-items: center; gap: 8px;">
-              <span>AI 多模态缺陷归因与去重聚合中枢</span>
-              <span style="font-size: 11px; background: rgba(16,185,129,0.15); color: #34d399; border: 1px solid rgba(16,185,129,0.3); padding: 1px 7px; border-radius: 4px; font-weight: 600;">已聚合沉淀</span>
-            </div>
-            <div style="font-size: 12px; color: #94a3b8; margin-top: 3px;">
-              本次巡检共捕获 <strong style="color: #f43f5e;">{{ data['kpi'].get('total_bug_hits', data['kpi']['bugs_count']) }}</strong> 次底层异常与报错，已智能合并归为 <strong style="color: #38bdf8;">{{ data['kpi']['bugs_count'] }}</strong> 个根因缺陷单据。展开下方卡片可一键切换核验各处复现场景。
+            <div class="hero-meta" {{ hero_meta_style }}>
+              <div class="meta-chip"
+                style="background: rgba(99, 102, 241, 0.15); border-color: rgba(99, 102, 241, 0.3);">
+                <span>🎯 预期最大步数:</span> <strong style="color: #a5b4fc;">{{ data['kpi'].get('max_steps', '-') }}</strong>
+              </div>
+              <div class="meta-chip"
+                style="background: rgba(236, 72, 153, 0.15); border-color: rgba(236, 72, 153, 0.3);">
+                <span>⏳ 预期运行时长:</span> <strong style="color: #f9a8d4;">{{ data['kpi'].get('max_time', '-') }}</strong>
+              </div>
             </div>
           </div>
+
+          <div class="macro-objective-box">
+            <div class="label">宏观目标</div>
+            <div>{{ macro_objective_escaped }}</div>
+          </div>
         </div>
-        <div style="font-size: 12px; color: var(--text-dim); text-align: right; flex-shrink: 0;">
-          已阻断 <span style="color: #10b981; font-weight: 700;">{{ [data['kpi'].get('total_bug_hits', data['kpi']['bugs_count']) - data['kpi']['bugs_count'], 0] | max }}</span> 次重复刷屏
+
+        <!-- KPI Grid -->
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">⏱️ 实际耗时</div>
+            <div class="kpi-value">{{ data['duration'] }}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">🎯 实际执行步数</div>
+            <div class="kpi-value">{{ data['kpi']['total_steps'] }} <span class="sub">步</span></div>
+          </div>
+          <div class="kpi-card" {{ planner_kpi_style_attr }}>
+            <div class="kpi-label">🧠 Planner 规划轮次</div>
+            <div class="kpi-value">{{ data['kpi']['planner_phases'] }} <span class="sub">轮</span></div>
+          </div>
+          <div class="kpi-card" {{ pass_rate_kpi_style_attr }}>
+            <div class="kpi-label">✅ 测试断言通过率</div>
+            <div class="kpi-value">{{ pass_rate }}</div>
+          </div>
+          <div class="kpi-card bugs-card" onclick="switchTab('tab-bugs')" style="cursor: pointer;" title="点击直达缺陷证据库">
+            <div class="kpi-label">🐞 捕获缺陷</div>
+            <div class="kpi-value">{{ data['kpi']['bugs_count'] }} <span class="sub">个独立缺陷</span>{% if
+              data['kpi'].get('total_bug_hits', 0) > data['kpi']['bugs_count'] %}<span
+                style="font-size: 13px; color: #f43f5e; font-weight: 600; margin-left: 2px;">({{
+                data['kpi']['total_bug_hits'] }}次触发)</span>{% endif %}</div>
+            <div
+              style="font-size: 11px; margin-top: 6px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+              <span
+                style="color: {% if data['kpi'].get('active_bugs_count', 0) > 0 %}#f43f5e; font-weight: 700;{% else %}#94a3b8;{% endif %}">{{
+                data['kpi'].get('active_bugs_count', 0) }} 待处理激活</span>
+              <span style="color: var(--text-dim);">·</span>
+              <span style="color: #94a3b8;">{{ data['kpi'].get('bug_status_counts', {}).get('误报', 0) }} 误报</span>
+              <span style="color: var(--text-dim);">·</span>
+              <span style="color: #60a5fa;">{{ data['kpi'].get('bug_status_counts', {}).get('已提单', 0) }} 已提单</span>
+              {% if data['kpi'].get('bug_status_counts', {}).get('已关闭', 0) > 0 %}
+              <span style="color: var(--text-dim);">·</span>
+              <span style="color: #64748b;">{{ data['kpi'].get('bug_status_counts', {}).get('已关闭', 0) }} 已关闭</span>
+              {% endif %}
+            </div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">🗺️ 触达业务页面</div>
+            <div class="kpi-value">{{ data['kpi']['page_scopes_count'] }}<span
+                style="font-size: 24px; color: #64748b; margin-left: 2px;">/{{ data['kpi'].get('total_menus_count', 33)
+                }}</span> <span class="sub" style="margin-left: 6px;">({{ page_coverage_rate_str }}%)</span></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">🌐 拦截业务接口</div>
+            <div class="kpi-value">{{ data['kpi']['apis_count'] }} <span class="sub">个 API 报文</span></div>
+          </div>
         </div>
-      </div>
 
-      <div class="timeline-filter-bar">
-        <div class="filter-btn-group">
-          <button class="filter-pill active" onclick="filterBugs('激活', event)">激活 ({{ data['kpi'].get('bug_status_counts', {}).get('激活', 0) }})</button>
-          <button class="filter-pill" onclick="filterBugs('all', event)">全部 ({{ data['kpi']['bugs_count'] }})</button>
-          <button class="filter-pill" onclick="filterBugs('误报', event)">误报 ({{ data['kpi'].get('bug_status_counts', {}).get('误报', 0) }})</button>
-          <button class="filter-pill" onclick="filterBugs('已提单', event)">已提单 ({{ data['kpi'].get('bug_status_counts', {}).get('已提单', 0) }})</button>
-          <button class="filter-pill" onclick="filterBugs('已关闭', event)">已关闭 ({{ data['kpi'].get('bug_status_counts', {}).get('已关闭', 0) }})</button>
+        <!-- Navigation Tabs -->
+        <div class="tabs-bar">
+          <button class="tab-btn active" onclick="switchTab('tab-timeline')">
+            {{ timeline_tab_name }} <span class="counter">{{ data['kpi']['total_steps'] }}</span>
+          </button>
+          <button class="tab-btn" onclick="switchTab('tab-bugs')">
+            🐞 缺陷证据库 <span class="counter"
+              style="background:{% if data['kpi'].get('active_bugs_count', 0) > 0 %}#f43f5e{% else %}#64748b{% endif %};color:#fff;">{{
+              data['kpi']['bugs_count'] }}</span>
+          </button>
+          <button class="tab-btn" onclick="switchTab('tab-topology')" style="{{ tab_topology_style }}">
+            🌳 纯 Markdown 组件树
+          </button>
+          <button class="tab-btn" onclick="switchTab('tab-api')">
+            🌐 底层接口池 <span class="counter">{{ data['kpi']['apis_count'] }}</span>
+          </button>
+          <button class="tab-btn" onclick="switchTab('tab-yaml')" style="{{ tab_yaml_style }}">
+            📝 回归用例 <span class="counter">{{ data['kpi']['yaml_steps_count'] }} 步</span>
+          </button>
         </div>
-        <input type="text" id="bugSearch" class="search-box" placeholder="搜索 缺陷编号、标题、报错详情或步骤..." oninput="handleBugSearch()">
-      </div>
 
-      <div id="bugsContainer" class="bugs-container"></div>
+        <!-- Tab 1: Timeline Steps -->
+        <div id="tab-timeline" class="tab-pane active">
+          <div class="timeline-filter-bar">
+            <div class="filter-btn-group">
+              <button class="filter-pill active" onclick="filterSteps('all')">全部 ({{ data['kpi']['total_steps']
+                }})</button>
+              <button class="filter-pill" onclick="filterSteps('bugs')">仅看报错 ({{ data['kpi']['bugs_count'] }})</button>
+            </div>
+            <input type="text" id="stepSearch" class="search-box" placeholder="搜索步骤目标、路径或思维链..."
+              oninput="handleSearch()">
+          </div>
 
-      <div id="bugsPaginationControls" class="pagination-bar"></div>
-    </div>
+          <div id="stepsContainer" class="steps-list"></div>
 
-    <!-- Tab 3: Interactive Component Topology -->
-    <div id="tab-topology" class="tab-pane">
-      <div class="topology-card" style="padding:0; background:var(--bg-card); border-radius:12px; border:1px solid var(--border-subtle); overflow:hidden;">
-        <div style="padding:14px 20px; border-bottom:1px solid var(--border-subtle); background:rgba(15,23,42,0.6); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
-            <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+          <div id="stepsPaginationControls" class="pagination-bar"></div>
+        </div>
+
+        <!-- Tab 2: Bugs Locker -->
+        <div id="tab-bugs" class="tab-pane">
+          <!-- AI 智能查重与高频聚合态势横幅 -->
+          <div
+            style="margin-bottom: 16px; background: linear-gradient(135deg, rgba(30,41,59,0.7) 0%, rgba(15,23,42,0.6) 100%); border: 1px solid rgba(244,63,94,0.3); border-radius: 12px; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; box-shadow: 0 4px 16px rgba(0,0,0,0.2);">
+            <div style="display: flex; align-items: center; gap: 12px;">
+              <div
+                style="width: 38px; height: 38px; border-radius: 8px; background: rgba(244,63,94,0.15); border: 1px solid rgba(244,63,94,0.3); display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0;">
+                🛡️
+              </div>
+              <div>
+                <div
+                  style="font-weight: 700; color: #f1f5f9; font-size: 13px; display: flex; align-items: center; gap: 8px;">
+                  <span>AI 多模态缺陷归因与去重聚合中枢</span>
+                  <span
+                    style="font-size: 11px; background: rgba(16,185,129,0.15); color: #34d399; border: 1px solid rgba(16,185,129,0.3); padding: 1px 7px; border-radius: 4px; font-weight: 600;">已聚合沉淀</span>
+                </div>
+                <div style="font-size: 12px; color: #94a3b8; margin-top: 3px;">
+                  本次巡检共捕获 <strong style="color: #f43f5e;">{{ data['kpi'].get('total_bug_hits',
+                    data['kpi']['bugs_count']) }}</strong> 次底层异常与报错，已智能合并归为 <strong style="color: #38bdf8;">{{
+                    data['kpi']['bugs_count'] }}</strong> 个根因缺陷单据。展开下方卡片可一键切换核验各处复现场景。
+                </div>
+              </div>
+            </div>
+            <div style="font-size: 12px; color: var(--text-dim); text-align: right; flex-shrink: 0;">
+              已阻断 <span style="color: #10b981; font-weight: 700;">{{ [data['kpi'].get('total_bug_hits',
+                data['kpi']['bugs_count']) - data['kpi']['bugs_count'], 0] | max }}</span> 次重复刷屏
+            </div>
+          </div>
+
+          <div class="timeline-filter-bar">
+            <div class="filter-btn-group">
+              <button class="filter-pill active" onclick="filterBugs('激活', event)">激活 ({{
+                data['kpi'].get('bug_status_counts', {}).get('激活', 0) }})</button>
+              <button class="filter-pill" onclick="filterBugs('all', event)">全部 ({{ data['kpi']['bugs_count']
+                }})</button>
+              <button class="filter-pill" onclick="filterBugs('误报', event)">误报 ({{ data['kpi'].get('bug_status_counts',
+                {}).get('误报', 0) }})</button>
+              <button class="filter-pill" onclick="filterBugs('已提单', event)">已提单 ({{
+                data['kpi'].get('bug_status_counts', {}).get('已提单', 0) }})</button>
+              <button class="filter-pill" onclick="filterBugs('已关闭', event)">已关闭 ({{
+                data['kpi'].get('bug_status_counts', {}).get('已关闭', 0) }})</button>
+            </div>
+            <input type="text" id="bugSearch" class="search-box" placeholder="搜索 缺陷编号、标题、报错详情或步骤..."
+              oninput="handleBugSearch()">
+          </div>
+
+          <div id="bugsContainer" class="bugs-container"></div>
+
+          <div id="bugsPaginationControls" class="pagination-bar"></div>
+        </div>
+
+        <!-- Tab 3: Interactive Component Topology -->
+        <div id="tab-topology" class="tab-pane">
+          <div class="topology-card"
+            style="padding:0; background:var(--bg-card); border-radius:12px; border:1px solid var(--border-subtle); overflow:hidden;">
+            <div
+              style="padding:14px 20px; border-bottom:1px solid var(--border-subtle); background:rgba(15,23,42,0.6); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+              <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
                 <h3 style="font-size:15px;margin:0;color:#fff;display:flex;align-items:center;gap:8px;">🗺️ 业务组件拓扑树</h3>
                 <div class="topology-filters" style="display:flex; gap:6px; flex-wrap:wrap;">
-                    <button class="top-filter-btn active" onclick="filterTopology('all', this)">全部</button>
-                    <button class="top-filter-btn" onclick="filterTopology('chart', this)">📊 核心图表</button>
-                    <button class="top-filter-btn" onclick="filterTopology('control', this)">🔲 业务控件</button>
-                    <button class="top-filter-btn" onclick="filterTopology('modal', this)">🪟 模态弹窗</button>
-                    <button class="top-filter-btn" onclick="filterTopology('table', this)">📋 表格/列表</button>
+                  <button class="top-filter-btn active" onclick="filterTopology('all', this)">全部</button>
+                  <button class="top-filter-btn" onclick="filterTopology('chart', this)">📊 核心图表</button>
+                  <button class="top-filter-btn" onclick="filterTopology('control', this)">🔲 业务控件</button>
+                  <button class="top-filter-btn" onclick="filterTopology('modal', this)">🪟 模态弹窗</button>
+                  <button class="top-filter-btn" onclick="filterTopology('table', this)">📋 表格/列表</button>
                 </div>
-            </div>
-            <div style="display:flex; align-items:center; gap:10px;">
-                <input type="text" id="topology-search" placeholder="🔍 搜索组件或路径..." oninput="searchTopology(this.value)" style="background:rgba(15,23,42,0.8); border:1px solid var(--border-subtle); color:#e2e8f0; font-size:12px; padding:6px 12px; border-radius:6px; outline:none; width:180px;">
+              </div>
+              <div style="display:flex; align-items:center; gap:10px;">
+                <input type="text" id="topology-search" placeholder="🔍 搜索组件或路径..." oninput="searchTopology(this.value)"
+                  style="background:rgba(15,23,42,0.8); border:1px solid var(--border-subtle); color:#e2e8f0; font-size:12px; padding:6px 12px; border-radius:6px; outline:none; width:180px;">
                 <button class="copy-btn" onclick="copyTopologyMarkdown()">📋 复制 Markdown</button>
+              </div>
             </div>
-        </div>
-        <div id="topology-tree-container" class="code-view" style="margin:0; border-radius:0; border:none; padding:20px; font-family:var(--font-mono); font-size:13px; line-height:1.7; color:#cbd5e1; max-height:750px; overflow-y:auto; white-space:pre;">{{ mermaid_escaped }}</div>
-      </div>
-    </div>
-
-    <!-- Tab 4: API Pool -->
-    <div id="tab-api" class="tab-pane">
-      <div class="api-card">
-        <div class="yaml-header">
-          <div>
-            <h3 style="font-size:16px;margin-bottom:8px;color:#fff;">🌐 底层网络接口拦截池</h3>
-            <p style="font-size:13px;color:var(--text-dim);margin-bottom:0;">
-              框架静默拦截并归纳的 {{ data['kpi']['apis_count'] }} 个核心后端 API，涉及 {{ data['kpi']['page_scopes_count'] }}/{{ data['kpi'].get('total_menus_count', 33) }} 个二级业务页面作用域。
-            </p>
+            <div id="topology-tree-container" class="code-view"
+              style="margin:0; border-radius:0; border:none; padding:20px; font-family:var(--font-mono); font-size:13px; line-height:1.7; color:#cbd5e1; max-height:750px; overflow-y:auto; white-space:pre;">
+              {{ mermaid_escaped }}</div>
           </div>
-          <button class="copy-btn" onclick="downloadApiJson()">⬇️ 下载 API 拦截池 </button>
         </div>
-        <table class="api-table">
-          <thead>
-            <tr>
-              <th style="width: 80px;">序号</th>
-              <th>接口名称 / 路由端点</th>
-              <th>捕获状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            {{ api_rows_html }}
-          </tbody>
-        </table>
-      </div>
-    </div>
 
-    <!-- Tab 5: YAML Viewer -->
-    <div id="tab-yaml" class="tab-pane">
-      <div class="yaml-card">
-        <div class="yaml-header">
-          <div>
-            <h3 style="font-size:16px;color:#fff;">📝 回归用例 (Golden Baseline YAML)</h3>
-            <p style="font-size:13px;color:var(--text-dim);margin-top:4px;">
-              由本次探索中所有成功验证 (PASS) 的路径全自动编译而成，已过滤冗余与失败步骤。
-            </p>
+        <!-- Tab 4: API Pool -->
+        <div id="tab-api" class="tab-pane">
+          <div class="api-card">
+            <div class="yaml-header">
+              <div>
+                <h3 style="font-size:16px;margin-bottom:8px;color:#fff;">🌐 底层网络接口拦截池</h3>
+                <p style="font-size:13px;color:var(--text-dim);margin-bottom:0;">
+                  框架静默拦截并归纳的 {{ data['kpi']['apis_count'] }} 个核心后端 API，涉及 {{ data['kpi']['page_scopes_count'] }}/{{
+                  data['kpi'].get('total_menus_count', 33) }} 个二级业务页面作用域。
+                </p>
+              </div>
+              <button class="copy-btn" onclick="downloadApiJson()">⬇️ 下载 API 拦截池 </button>
+            </div>
+            <table class="api-table">
+              <thead>
+                <tr>
+                  <th style="width: 80px;">序号</th>
+                  <th>接口名称 / 路由端点</th>
+                  <th>捕获状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                {{ api_rows_html }}
+              </tbody>
+            </table>
           </div>
-          <button class="copy-btn" onclick="downloadYaml()">⬇️ 下载回归用例</button>
         </div>
-        <div class="code-view" style="max-height: 400px; overflow-y: auto;">{{ generated_yaml_escaped }}</div>
-      </div>
-    </div>
 
-  {% include "components/bug_modal.html" %}
+        <!-- Tab 5: YAML Viewer -->
+        <div id="tab-yaml" class="tab-pane">
+          <div class="yaml-card">
+            <div class="yaml-header">
+              <div>
+                <h3 style="font-size:16px;color:#fff;">📝 回归用例 (Golden Baseline YAML)</h3>
+                <p style="font-size:13px;color:var(--text-dim);margin-top:4px;">
+                  由本次探索中所有成功验证 (PASS) 的路径全自动编译而成，已过滤冗余与失败步骤。
+                </p>
+              </div>
+              <button class="copy-btn" onclick="downloadYaml()">⬇️ 下载回归用例</button>
+            </div>
+            <div class="code-view" style="max-height: 400px; overflow-y: auto;">{{ generated_yaml_escaped }}</div>
+          </div>
+        </div>
 
-  <!-- Lightbox Modal -->
-  <div id="lightboxModal" class="lightbox-modal" onclick="closeLightbox(event)">
-    <div class="lightbox-content" onclick="event.stopPropagation()">
-      <img id="lightboxImg" src="" alt="Full Resolution Snapshot">
-      <div class="lightbox-caption">
-        <span id="lightboxTitle">截图预览</span>
-        <button class="lightbox-close" onclick="closeLightbox(event)">✕</button>
-      </div>
-    </div>
-  </div>
+        {% include "components/bug_modal.html" %}
 
-  <script>
+        <!-- Lightbox Modal -->
+        <div id="lightboxModal" class="lightbox-modal" onclick="closeLightbox(event)">
+          <div class="lightbox-content" onclick="event.stopPropagation()">
+            <img id="lightboxImg" src="" alt="Full Resolution Snapshot">
+            <div class="lightbox-caption">
+              <span id="lightboxTitle">截图预览</span>
+              <button class="lightbox-close" onclick="closeLightbox(event)">✕</button>
+            </div>
+          </div>
+        </div>
+
+        <script>
     // 原始数据注入
     const allSteps = {{ steps_json | safe }};
     const allBugs = {{ bugs_json | safe }};
@@ -2641,7 +2766,9 @@
           const rawUrl = r.report_url || '';
           const cleanUrl = rawUrl.startsWith('./') ? rawUrl.substring(2) : (rawUrl.startsWith('/') ? rawUrl.substring(1) : rawUrl);
           const reportTarget = cleanUrl ? (hubRoot + cleanUrl) : (hubRoot + (r.rel_path || r.run_id) + '/report.html');
-          const appBadge = r.app === 'liwutong' ? '<span style="color:#34d399;font-weight:700;">[里伍铜]</span> ' : '<span style="color:#818cf8;font-weight:700;">[寨湾]</span> ';
+          const appDisplay = r.app_name || ({ zhaiwan: '寨湾', liwutong: '里伍铜', tianrui: '四川天瑞', honglin: '宏磷', yulinxi: '鱼林溪' }[r.app] || r.app || '默认');
+          const appBadgeColor = ({ zhaiwan: '#818cf8', liwutong: '#34d399', tianrui: '#38bdf8', honglin: '#f59e0b', yulinxi: '#ec4899' }[r.app] || '#818cf8');
+          const appBadge = `<span style="color:${appBadgeColor};font-weight:700;">[${appDisplay}]</span> `;
           const modeLabel = (r.run_id && r.run_id.startsWith('explore')) ? '自主探索' : '全量冒烟';
           html += `
             <a href="${reportTarget}" class="sidebar-item ${isActive}">
@@ -2761,18 +2888,19 @@
       initTopologyTree();
     });
   </script>
-  </div> <!-- end container -->
-  </div> <!-- end main-content -->
-</div> <!-- end layout-wrapper -->
+      </div> <!-- end container -->
+    </div> <!-- end main-content -->
+  </div> <!-- end layout-wrapper -->
 
-    <script>
+  <script>
       (function() {
         const btn = document.getElementById('visionPlatformJumpBtn');
         if (btn) {
           btn.href = window.location.protocol === 'file:' ? 'http://localhost:8000/' : '/';
         }
       })();
-    </script>
-    
+  </script>
+
 </body>
+
 </html>
