@@ -247,7 +247,15 @@ export function usePlatformStore() {
 
       app_name: 'zhaiwan',
 
+      engine_type: 'ue5',
+
+      render_engine_label: '伴生 UE5 引擎',
+
+      fps_label: 'WebRTC FPS',
+
       cdp_online: false,
+
+      render_online: false,
 
       ue_online: false,
 
@@ -259,7 +267,13 @@ export function usePlatformStore() {
 
       js_heap_mb: 0,
 
+      render_fps: 0,
+
       webrtc_fps: 0,
+
+      render_memory_mb: 0,
+
+      render_commit_mb: 0,
 
       ue_memory_mb: 0,
 
@@ -268,6 +282,10 @@ export function usePlatformStore() {
       host_ram_load_percent: 0,
 
       host_commit_load_percent: 0,
+
+      render_cpu_percent: 0,
+
+      render_cpu_raw_percent: 0,
 
       ue_cpu_percent: 0,
 
@@ -279,6 +297,42 @@ export function usePlatformStore() {
 
       gpu_memory_mb: 0
 
+    });
+
+    const activeMonitorEngineMeta = computed(() => {
+      const targetApp = (activeTaskId.value === '__live__' || !activeTaskId.value)
+        ? liveSelectedApp.value
+        : (activeTask.value?.app_name || taskForm.app_name);
+      const foundApp = (options.apps || []).find(a => a.key === targetApp);
+      const liveMatch = (activeTaskId.value === '__live__' && liveSnapshot.app_name === targetApp)
+        ? liveSnapshot.engine_type
+        : '';
+      const engineType = (foundApp?.engine_type || liveMatch || 'ue5').toLowerCase();
+
+      if (engineType === 'webgl') {
+        return {
+          engineType: 'webgl',
+          cardTitle: 'WebGL 3D 进程树 (Commit / RAM)',
+          chartTitle: 'WebGL 3D 渲染进程与帧率 / GPU (CPU / 内存 / FPS)',
+          cpuName: '进程树 CPU (%)',
+          ramName: '进程树 RAM物理 (MB)',
+          commitName: '进程树 Commit提交 (MB)',
+          fpsName: 'WebGL FPS / GPU (%)',
+          gpuHint: 'WebGL / Three.js 渲染引擎',
+          processHint: 'Electron 主进程、Three.js/Cesium 渲染进程与 GPU 合成进程树总计'
+        };
+      }
+      return {
+        engineType: 'ue5',
+        cardTitle: '伴生 UE5 (Commit / RAM)',
+        chartTitle: '伴生 UE5 引擎与 WebRTC 像素流 / GPU (CPU / 内存 / FPS)',
+        cpuName: 'UE5 CPU (%)',
+        ramName: 'UE5 RAM物理 (MB)',
+        commitName: 'UE5 Commit提交 (MB)',
+        fpsName: 'WebRTC FPS / GPU (%)',
+        gpuHint: 'UE5 渲染引擎',
+        processHint: '伴生 UE5 渲染引擎主进程与像素流'
+      };
     });
 
 
@@ -873,6 +927,7 @@ export function usePlatformStore() {
       }
       await loadLiveAmbientHistory(appName, getSpanHours(liveTimeSpan.value));
       await fetchLiveSnapshot();
+      syncRenderChartMeta();
     }
 
     async function changeLiveTimeSpan(span) {
@@ -905,17 +960,25 @@ export function usePlatformStore() {
 
           js_heap_mb: data.js_heap_mb || 0,
 
-          ue_cpu_percent: data.ue_cpu_percent || 0,
+          render_cpu_percent: data.render_cpu_percent ?? data.ue_cpu_percent ?? 0,
 
-          ue_memory_mb: data.ue_memory_mb || 0,
+          render_memory_mb: data.render_memory_mb ?? data.ue_memory_mb ?? 0,
 
-          ue_commit_mb: data.ue_commit_mb || 0,
+          render_commit_mb: data.render_commit_mb ?? data.ue_commit_mb ?? 0,
+
+          ue_cpu_percent: data.render_cpu_percent ?? data.ue_cpu_percent ?? 0,
+
+          ue_memory_mb: data.render_memory_mb ?? data.ue_memory_mb ?? 0,
+
+          ue_commit_mb: data.render_commit_mb ?? data.ue_commit_mb ?? 0,
 
           host_ram_load_percent: data.host_ram_load_percent || 0,
 
           host_commit_load_percent: data.host_commit_load_percent || 0,
 
-          webrtc_fps: (data.webrtc_fps !== null && data.webrtc_fps !== undefined) ? data.webrtc_fps : (data.gpu_usage_percent || 0)
+          render_fps: (data.render_fps !== null && data.render_fps !== undefined) ? data.render_fps : ((data.webrtc_fps !== null && data.webrtc_fps !== undefined) ? data.webrtc_fps : (data.gpu_usage_percent || 0)),
+
+          webrtc_fps: (data.render_fps !== null && data.render_fps !== undefined) ? data.render_fps : ((data.webrtc_fps !== null && data.webrtc_fps !== undefined) ? data.webrtc_fps : (data.gpu_usage_percent || 0))
 
         };
 
@@ -1820,6 +1883,8 @@ export function usePlatformStore() {
 
       }
 
+      syncRenderChartMeta();
+
     }
 
 
@@ -2191,17 +2256,18 @@ export function usePlatformStore() {
 
 
 
-        // UE5 引擎与 WebRTC 像素流图表
+        // 3D 渲染引擎与帧率图表 (动态适配 UE5 / WebGL 引擎文案)
+        const meta = activeMonitorEngineMeta.value;
 
         ueChart = echarts.init(ueEl);
 
         ueChart.setOption({
 
-          title: { text: '伴生 UE5 引擎与 WebRTC 像素流 / GPU (CPU / 内存 / FPS)', textStyle: { color: '#8b9bb4', fontSize: 13 } },
+          title: { text: meta.chartTitle, textStyle: { color: '#8b9bb4', fontSize: 13 } },
 
           tooltip: commonTooltip,
 
-          legend: { data: ['UE5 CPU (%)', 'UE5 内存 (MB)', 'WebRTC FPS / GPU (%)'], textStyle: { color: '#8b9bb4' } },
+          legend: { data: [meta.cpuName, meta.ramName, meta.commitName, meta.fpsName], textStyle: { color: '#8b9bb4' } },
 
           grid: { left: '3%', right: '4%', bottom: '15%', containLabel: true },
 
@@ -2219,13 +2285,13 @@ export function usePlatformStore() {
 
           series: [
 
-            { name: 'UE5 CPU (%)', type: 'line', smooth: true, data: [], itemStyle: { color: '#ff5252' } },
+            { name: meta.cpuName, type: 'line', smooth: true, data: [], itemStyle: { color: '#ff5252' } },
 
-            { name: 'UE5 RAM物理 (MB)', type: 'line', smooth: true, data: [], itemStyle: { color: '#00e676' } },
+            { name: meta.ramName, type: 'line', smooth: true, data: [], itemStyle: { color: '#00e676' } },
 
-            { name: 'UE5 Commit提交 (MB)', type: 'line', smooth: true, data: [], itemStyle: { color: '#ff9100' } },
+            { name: meta.commitName, type: 'line', smooth: true, data: [], itemStyle: { color: '#ff9100' } },
 
-            { name: 'WebRTC FPS / GPU (%)', type: 'line', yAxisIndex: 1, smooth: true, data: [], itemStyle: { color: '#3a7bd5' } }
+            { name: meta.fpsName, type: 'line', yAxisIndex: 1, smooth: true, data: [], itemStyle: { color: '#3a7bd5' } }
 
           ]
 
@@ -2240,6 +2306,25 @@ export function usePlatformStore() {
       });
 
     }
+
+    function syncRenderChartMeta() {
+      if (!ueChart) return;
+      const meta = activeMonitorEngineMeta.value;
+      ueChart.setOption({
+        title: { text: meta.chartTitle },
+        legend: { data: [meta.cpuName, meta.ramName, meta.commitName, meta.fpsName] },
+        series: [
+          { name: meta.cpuName },
+          { name: meta.ramName },
+          { name: meta.commitName },
+          { name: meta.fpsName }
+        ]
+      });
+    }
+
+    watch(activeMonitorEngineMeta, () => {
+      syncRenderChartMeta();
+    });
 
 
 
@@ -2281,13 +2366,13 @@ export function usePlatformStore() {
 
       jsHeapData = list.map(m => m.js_heap_mb);
 
-      ueCpuData = list.map(m => m.ue_cpu_percent || 0);
+      ueCpuData = list.map(m => m.render_cpu_percent ?? m.ue_cpu_percent ?? 0);
 
-      ueMemData = list.map(m => m.ue_memory_mb || 0);
+      ueMemData = list.map(m => m.render_memory_mb ?? m.ue_memory_mb ?? 0);
 
-      ueCommitData = list.map(m => m.ue_commit_mb || 0);
+      ueCommitData = list.map(m => m.render_commit_mb ?? m.ue_commit_mb ?? 0);
 
-      webrtcFpsData = list.map(m => m.webrtc_fps || 0);
+      webrtcFpsData = list.map(m => m.render_fps ?? m.webrtc_fps ?? 0);
 
 
 
@@ -2327,13 +2412,13 @@ export function usePlatformStore() {
 
       jsHeapData.push(m.js_heap_mb);
 
-      ueCpuData.push(m.ue_cpu_percent || 0);
+      ueCpuData.push(m.render_cpu_percent ?? m.ue_cpu_percent ?? 0);
 
-      ueMemData.push(m.ue_memory_mb || 0);
+      ueMemData.push(m.render_memory_mb ?? m.ue_memory_mb ?? 0);
 
-      ueCommitData.push(m.ue_commit_mb || 0);
+      ueCommitData.push(m.render_commit_mb ?? m.ue_commit_mb ?? 0);
 
-      webrtcFpsData.push(m.webrtc_fps || 0);
+      webrtcFpsData.push(m.render_fps ?? m.webrtc_fps ?? 0);
 
 
 
@@ -3818,6 +3903,8 @@ export function usePlatformStore() {
       liveTimeSpan,
 
       liveAppsStatus,
+
+      activeMonitorEngineMeta,
 
       changeLiveApp,
 

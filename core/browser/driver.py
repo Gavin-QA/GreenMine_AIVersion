@@ -19,6 +19,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from utils.electron_launcher import ElectronLauncher
 from config.settings import settings
+from core.engines import get_engine_adapter_for_app
 
 # 初始化日志记录器
 logging.basicConfig(
@@ -84,6 +85,9 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         # 记录最后一次鼠标交互坐标，用于在截图中硬核绘制真实光标
         self.last_mouse_pos = None
 
+        # 绑定当前应用的 3D 渲染引擎策略适配器 (ue5 / webgl)
+        self.engine = get_engine_adapter_for_app(getattr(settings, "active_app", None))
+
     def start(self) -> Page:
         """启动/连接 Electron 应用，并获取主页面 Target"""
         logger.info("=" * 50)
@@ -101,17 +105,13 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         self.context, self.page = self.launcher.launch()
 
         # ========================================================
-        # [Startup Probe] 伴生 UE 进程健康探针
+        # [Startup Probe] 3D 渲染引擎就绪探针 (由策略适配器分派)
         # ========================================================
-        if settings.ue_process_name:
-            try:
-                self.launcher.wait_for_ue_process(
-                    process_name=settings.ue_process_name,
-                    timeout=settings.startup_timeout
-                )
-            except Exception as e:
-                logger.error(f"❌ 伴生 UE 核心引擎探测失败: {e}")
-                raise
+        app_cfg = settings.get_app_config(getattr(settings, "active_app", "")) if hasattr(settings, "get_app_config") else {}
+        if not app_cfg and getattr(settings, "ue_process_name", ""):
+            app_cfg = {"ue_process_name": settings.ue_process_name}
+        self.engine = get_engine_adapter_for_app(getattr(settings, "active_app", None))
+        self.engine.wait_ready(self.launcher, app_cfg, timeout=settings.startup_timeout)
 
         # ========================================================
         # [Startup Probe] 页面真实跳转与大屏就绪探针
@@ -133,13 +133,9 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         self._setup_network_listeners()
 
         # 强制防御性刷新 (Ctrl+R)：
-        # 【3D 渲染安全红线】伴生 UE、Attach 挂载或纯前端 WebGL 3D 架构下，禁止刷新避免打断 WebRTC 或重加载海量 3D 资产
-        is_webgl = getattr(settings, "engine_type", "") == "webgl"
-        if settings.ue_process_name or getattr(settings, "attach_existing", False) or is_webgl:
-            if is_webgl and not settings.ue_process_name:
-                logger.info("🛡️ [WebGL Protection] 检测到纯前端 Three.js/WebGL 3D 引擎，跳过 Ctrl+R 防御性刷新以防止 3D 资产重载卡顿。")
-            else:
-                logger.info("🛡️ [UE Protection] 检测到伴生 UE 引擎或 Attach 挂载模式，跳过 Ctrl+R 防御性刷新以守护 WebRTC 像素流稳定。")
+        # 【3D 渲染安全红线】由引擎适配器与挂载模式共同决策，防止破坏 WebRTC 像素流或重加载海量 3D 资产
+        if self.engine.should_skip_startup_reload() or getattr(settings, "attach_existing", False):
+            logger.info(self.engine.startup_reload_reason())
         else:
             logger.info("⚡ 正在执行防御性刷新 (Ctrl+R) 以确保完美捕获首屏 API 数据...")
             try:
@@ -522,7 +518,7 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         if not self.page:
             raise RuntimeError("页面未就绪！")
 
-        button = button or getattr(settings, "orbit_mouse_button", "right")
+        button = button or getattr(settings, "orbit_mouse_button", None) or self.engine.default_orbit_button
 
         vp = self.get_viewport_info()
         cx = center_x if center_x is not None else vp.get("width", self.default_width) // 2
@@ -552,56 +548,9 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
 
     def _probe_3d_stream_health(self) -> Dict[str, Any]:
         """
-        探测三维像素流 (UE5 WebRTC Video) 与 WebGL 画布在暴力交互后的存活健康度
+        探测三维渲染引擎 (UE5 WebRTC Video / Three.js WebGL) 在暴力交互后的存活健康度
         """
-        if not self.page or self.page.is_closed():
-            return {"healthy": False, "issues": ["Electron 页面句柄已关闭或断开"]}
-
-        issues: List[str] = []
-        # 1. 检测 WebGL 上下文是否丢失
-        if hasattr(self, "probe_webgl_context_health"):
-            for wi in self.probe_webgl_context_health():
-                issues.append(str(wi.get("msg") or "WebGL 上下文丢失"))
-
-        # 2. 检测 WebRTC 像素流大尺寸 <video> 状态与断流遮罩文案
-        js_stream_check = """
-        () => {
-            const errs = [];
-            const vw = window.innerWidth || 1920;
-            const vh = window.innerHeight || 1080;
-            // 检查主视口尺寸的像素流 video 标签
-            const videos = document.querySelectorAll('video');
-            videos.forEach((v, idx) => {
-                const r = v.getBoundingClientRect();
-                if (r.width >= vw * 0.45 && r.height >= vh * 0.45) {
-                    if (v.error) {
-                        errs.push(`UE5 像素流 Video[#${idx}] 媒体解码报错 (code=${v.error.code})`);
-                    } else if (v.ended) {
-                        errs.push(`UE5 像素流 Video[#${idx}] 推流已中断 (ended=true)`);
-                    } else if (v.srcObject && (v.readyState === 0 || v.videoWidth === 0)) {
-                        errs.push(`UE5 像素流 Video[#${idx}] 视频帧尺寸归零/断流 (readyState=${v.readyState}, videoWidth=${v.videoWidth})`);
-                    }
-                }
-            });
-            // 检查可见断流报错遮罩
-            const bodyText = (document.body && document.body.innerText) ? document.body.innerText : '';
-            const fatalStreamTexts = ['WebRTC disconnected', 'Pixel Streaming disconnected', '像素流已断开', '推流连接断开', 'renderer process crashed'];
-            for (const kw of fatalStreamTexts) {
-                if (bodyText.toLowerCase().includes(kw.toLowerCase())) {
-                    errs.push(`页面出现三维推流断连告警文案: "${kw}"`);
-                }
-            }
-            return errs;
-        }
-        """
-        try:
-            dom_errs = self.page.evaluate(js_stream_check)
-            if isinstance(dom_errs, list):
-                issues.extend(str(x) for x in dom_errs if x)
-        except Exception as e:
-            issues.append(f"渲染进程无响应或 JS 执行超时: {e}")
-
-        return {"healthy": len(issues) == 0, "issues": issues}
+        return self.engine.probe_health(self)
 
     def canvas_stress_drag(
         self,
@@ -623,7 +572,7 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         if not self.page:
             raise RuntimeError("页面未就绪！")
 
-        button = button or getattr(settings, "orbit_mouse_button", "right")
+        button = button or getattr(settings, "orbit_mouse_button", None) or self.engine.default_orbit_button
 
         vp = self.get_viewport_info()
         w = int(vp.get("width", self.default_width))
@@ -863,10 +812,7 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         在 WebRTC 像素流架构下会导致 UE5 崩溃断流；在纯前端 WebGL/Three.js 大屏下会导致大型模型与瓦片重载卡顿。
         如需在极端死锁时彻底重置，请调用 restart_app() 安全重启启动器。
         """
-        if getattr(settings, "engine_type", "") == "webgl":
-            logger.warning("🚫 [WebGL Protection] 检测到页面刷新请求已拦截！在纯前端 3D 大屏下严禁刷新网页以防大型模型重载卡顿，已安全转换为路由回退。")
-        else:
-            logger.warning("🚫 [UE Protection] 检测到页面刷新请求已拦截！在 WebRTC 像素流架构下，严禁刷新网页以防 UE 崩溃断流！")
+        logger.warning(self.engine.reload_block_message())
         try:
             self.navigate_back(delay_after=1.0)
         except Exception:

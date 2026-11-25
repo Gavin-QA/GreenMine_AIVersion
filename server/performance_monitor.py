@@ -29,6 +29,7 @@ import psutil
 import requests
 
 from config.settings import settings
+from core.engines import get_engine_adapter_for_app
 from utils.system_guard import SystemMemoryGuard
 from .database import SessionLocal
 from .models import PerformanceMetric, TaskRun, AmbientMetric
@@ -91,119 +92,34 @@ class PerformanceMonitor:
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             return {"cpu": 0.0, "mem_mb": 0.0, "alive": False}
 
-    def collect_ue_metrics(self, app_name: str = "zhaiwan", allow_fallback: bool = False) -> Dict[str, Any]:
-        """采集 UE 伴生主进程或纯前端 3D (WebGL) Electron 进程树的资源占用 (支持分项目精确匹配，彻底杜绝跨应用数据串线)"""
+    def collect_render_metrics(self, app_name: str = "zhaiwan", allow_fallback: bool = False) -> Dict[str, Any]:
+        """委托渲染引擎策略适配器采集 3D 引擎进程树资源占用 (统一 render_* 语义并保留 ue_* 兼容别名)"""
         cfg = self.get_app_config(app_name)
-        engine_type = settings.get_app_engine_type(app_name) if hasattr(settings, "get_app_engine_type") else str(cfg.get("engine_type", "ue5")).lower()
-        if "ue_process_name" in cfg:
-            ue_target = str(cfg.get("ue_process_name") or "").strip().lower()
-        else:
-            ue_target = f"{app_name}.exe".lower()
-        is_webgl_mode = (engine_type == "webgl") or (not ue_target)
-        exe_path = cfg.get("exe_path", "")
-        exe_stem = Path(exe_path).name.lower() if exe_path else ""
-        app_keyword = app_name.lower()
-
-        candidates: List[psutil.Process] = []
-
-        for p in psutil.process_iter(['pid', 'name', 'exe']):
-            try:
-                pname = (p.info.get('name') or "").lower()
-                pexe = (p.info.get('exe') or "").lower()
-                # 严格匹配目标 UE 进程或该矿山专属 launcher 进程，绝不借用其他矿山进程
-                is_match = False
-                if ue_target and (ue_target in pname or ue_target.replace(".exe", "") in pname):
-                    is_match = True
-                elif exe_stem and exe_stem in pname:
-                    is_match = True
-                elif app_keyword in pexe and ("se-launcher" in pname or app_keyword in pname):
-                    is_match = True
-
-                if is_match:
-                    candidates.append(p)
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
-
-        if not candidates:
-            return {"ue_pid": None, "ue_cpu_percent": None, "ue_cpu_raw_percent": None, "ue_memory_mb": None, "ue_commit_mb": None}
-
-        # 选出内存最大的为主进程 (UE5 Shipping 或 WebGL 主渲染/GPU 进程)
-        main_ue = None
-        max_rss = -1
-        for p in candidates:
-            try:
-                rss = p.memory_info().rss
-                if rss > max_rss:
-                    max_rss = rss
-                    main_ue = p
-            except Exception:
-                continue
-
-        if not main_ue:
-            return {"ue_pid": None, "ue_cpu_percent": None, "ue_cpu_raw_percent": None, "ue_memory_mb": None, "ue_commit_mb": None}
-
-        logical_cores = psutil.cpu_count(logical=True) or 1
-
-        if is_webgl_mode:
-            # 纯前端 3D (Three.js / Cesium) 模式下，3D 显存与内存分布在 Electron Renderer/GPU 进程树中，汇总整棵进程树
-            total_cpu = 0.0
-            total_mem_mb = 0.0
-            total_commit_mb = 0.0
-            for p in candidates:
-                with self._lock:
-                    cached = self._cached_procs.get(p.pid)
-                    if not cached or not cached.is_running():
-                        self._cached_procs[p.pid] = p
-                        cached = p
-                        try:
-                            cached.cpu_percent(interval=None)
-                        except Exception:
-                            pass
-                    stats = self._get_process_cpu_mem(cached)
-                total_cpu += stats["cpu"]
-                total_mem_mb += stats["mem_mb"]
-                detailed = SystemMemoryGuard.get_process_detailed_memory(p.pid)
-                total_commit_mb += detailed.get("private_mb", 0.0)
-
-            normalized_cpu = round(total_cpu / logical_cores, 2)
-            return {
-                "ue_pid": main_ue.pid,
-                "ue_cpu_percent": normalized_cpu,
-                "ue_cpu_raw_percent": round(total_cpu, 2),
-                "ue_memory_mb": round(total_mem_mb, 2),
-                "ue_commit_mb": round(total_commit_mb, 2),
-                "cpu_cores": logical_cores
-            }
-
-        # 缓存 Process 实例以保证 cpu_percent 准确非阻塞计算
-        with self._lock:
-            cached = self._cached_procs.get(main_ue.pid)
-            if not cached or not cached.is_running():
-                self._cached_procs[main_ue.pid] = main_ue
-                cached = main_ue
-                # 初次调用热身
-                try:
-                    cached.cpu_percent(interval=None)
-                except Exception:
-                    pass
-
-            stats = self._get_process_cpu_mem(cached)
-
-        # 穿透采集底层专用提交量 (Private Bytes / Commit)，精准捕获虚拟内存泄漏
-        detailed_mem = SystemMemoryGuard.get_process_detailed_memory(main_ue.pid)
-        ue_commit_mb = detailed_mem.get("private_mb", 0.0)
-
-        raw_cpu = stats["cpu"]
-        normalized_cpu = round(raw_cpu / logical_cores, 2) if raw_cpu is not None else None
-
+        adapter = get_engine_adapter_for_app(app_name)
+        data = adapter.collect_process_metrics(app_name, cfg, self._cached_procs, self._lock)
         return {
-            "ue_pid": main_ue.pid,
-            "ue_cpu_percent": normalized_cpu,
-            "ue_cpu_raw_percent": round(raw_cpu, 2) if raw_cpu is not None else None,
-            "ue_memory_mb": stats["mem_mb"],
-            "ue_commit_mb": ue_commit_mb,
-            "cpu_cores": logical_cores
+            "engine_type": adapter.engine_type,
+            "render_engine_label": adapter.display_name,
+            "fps_label": adapter.fps_label,
+            "render_online": bool(data.get("render_online")),
+            "render_pid": data.get("render_pid"),
+            "render_cpu_percent": data.get("render_cpu_percent"),
+            "render_cpu_raw_percent": data.get("render_cpu_raw_percent"),
+            "render_memory_mb": data.get("render_memory_mb"),
+            "render_commit_mb": data.get("render_commit_mb"),
+            "cpu_cores": data.get("cpu_cores", psutil.cpu_count(logical=True) or 1),
+            "reuses_electron_tree": bool(data.get("reuses_electron_tree", False)),
+            # 向后兼容别名
+            "ue_pid": data.get("render_pid"),
+            "ue_cpu_percent": data.get("render_cpu_percent"),
+            "ue_cpu_raw_percent": data.get("render_cpu_raw_percent"),
+            "ue_memory_mb": data.get("render_memory_mb"),
+            "ue_commit_mb": data.get("render_commit_mb"),
         }
+
+    def collect_ue_metrics(self, app_name: str = "zhaiwan", allow_fallback: bool = False) -> Dict[str, Any]:
+        """向后兼容别名：等价于 collect_render_metrics"""
+        return self.collect_render_metrics(app_name=app_name, allow_fallback=allow_fallback)
 
     def collect_chrome_process_metrics(self, app_name: str = "zhaiwan") -> Dict[str, Any]:
         """采集 Electron / Chromium 渲染端进程树的 CPU 与总物理内存 (严格分应用归属)"""
@@ -313,7 +229,8 @@ class PerformanceMonitor:
             "echarts_instances": 0,
             "canvas_count": 0,
             "video_instances": 0,
-            "webrtc_fps": None
+            "render_fps": None,
+            "webrtc_fps": None,
         }
 
         # 1. 严格操作系统进程级验真：检查占用当前 debug_port (9223) 的进程是否确属当前 app_name
@@ -443,47 +360,15 @@ class PerformanceMonitor:
                 eval_raw = ws.recv()
                 eval_val = json.loads(eval_raw).get("result", {}).get("result", {}).get("value", {})
 
-                # 计算 WebRTC 实时播放帧率或 WebGL requestAnimationFrame 实时渲染帧率 (FPS)
-                now_t = time.time()
-                current_frames = eval_val.get("frames", 0)
-                fps = None
-                fps_key = f"{app_name}_{target_page.get('id', 'main')}"
-
-                if eval_val.get("video", 0) > 0:
-                    prev_state = self._cached_fps_state.get(fps_key)
-                    if prev_state and prev_state.get("time") and (now_t - prev_state["time"] > 0.5):
-                        dt = now_t - prev_state["time"]
-                        dframes = current_frames - prev_state["frames"]
-                        if dframes >= 0:
-                            fps = round(dframes / dt, 1)
-                    self._cached_fps_state[fps_key] = {"frames": current_frames, "time": now_t}
-                elif eval_val.get("canvas", 0) > 0:
-                    raf_script = """
-                    (() => new Promise((resolve) => {
-                        if (typeof requestAnimationFrame !== 'function') { resolve(null); return; }
-                        let frames = 0;
-                        const start = performance.now();
-                        function tick(now) {
-                            frames += 1;
-                            const elapsed = now - start;
-                            if (elapsed >= 250) {
-                                resolve(elapsed > 0 ? Math.round((frames * 1000 / elapsed) * 10) / 10 : null);
-                            } else {
-                                requestAnimationFrame(tick);
-                            }
-                        }
-                        requestAnimationFrame(tick);
-                    }))()
-                    """
-                    ws.send(json.dumps({
-                        "id": 4,
-                        "method": "Runtime.evaluate",
-                        "params": {"expression": raf_script, "awaitPromise": True, "returnByValue": True}
-                    }))
-                    raf_raw = ws.recv()
-                    raf_val = json.loads(raf_raw).get("result", {}).get("result", {}).get("value")
-                    if isinstance(raf_val, (int, float)):
-                        fps = float(raf_val)
+                # 委托渲染引擎适配器采集对应架构的实时帧率 (WebRTC 解码 FPS 或 WebGL rAF FPS)
+                adapter = get_engine_adapter_for_app(app_name)
+                fps = adapter.collect_fps(
+                    ws=ws,
+                    eval_val=eval_val,
+                    app_name=app_name,
+                    target_page_id=str(target_page.get("id", "main")),
+                    fps_cache=self._cached_fps_state,
+                )
 
                 return {
                     "cdp_online": True,
@@ -495,7 +380,8 @@ class PerformanceMonitor:
                     "echarts_instances": eval_val.get("echarts", 0),
                     "canvas_count": eval_val.get("canvas", 0),
                     "video_instances": eval_val.get("video", 0),
-                    "webrtc_fps": fps
+                    "render_fps": fps,
+                    "webrtc_fps": fps,
                 }
 
         except Exception as e:
@@ -518,21 +404,34 @@ class PerformanceMonitor:
         }
 
     def collect_full_snapshot(self, app_name: str = "zhaiwan", allow_fallback: bool = False) -> Dict[str, Any]:
-        """采集一次跨核全栈性能切片 (UE + Chrome + CDP + GPU + Host Commit)"""
+        """采集一次跨核全栈性能切片 (Render Engine + Chrome + CDP + GPU + Host Commit)"""
         now = datetime.datetime.utcnow()
         logical_cores = psutil.cpu_count(logical=True) or 1
-        ue_data = self.collect_ue_metrics(app_name, allow_fallback=allow_fallback)
-        chrome_data = self.collect_chrome_process_metrics(app_name)
+        render_data = self.collect_render_metrics(app_name, allow_fallback=allow_fallback)
+        if render_data.get("reuses_electron_tree"):
+            chrome_data = {
+                "chrome_pid": render_data.get("render_pid"),
+                "chrome_cpu_percent": render_data.get("render_cpu_percent"),
+                "chrome_cpu_raw_percent": render_data.get("render_cpu_raw_percent"),
+                "chrome_memory_mb": render_data.get("render_memory_mb"),
+            }
+        else:
+            chrome_data = self.collect_chrome_process_metrics(app_name)
         gpu_data = self.collect_gpu_metrics()
         cdp_data = self.collect_cdp_metrics(app_name)
         host_mem_data = self.collect_host_memory_metrics()
+        render_fps = cdp_data.get("render_fps")
 
         return {
             "app_name": app_name,
+            "engine_type": render_data.get("engine_type", "ue5"),
+            "render_engine_label": render_data.get("render_engine_label"),
+            "fps_label": render_data.get("fps_label"),
             "timestamp": now,
             "cpu_cores": logical_cores,
             "cdp_online": cdp_data.get("cdp_online", False),
-            "ue_online": bool(ue_data.get("ue_pid")),
+            "render_online": render_data.get("render_online", False),
+            "ue_online": render_data.get("render_online", False),
             "gpu_online": gpu_data.get("gpu_usage_percent") is not None,
             "page_scope": cdp_data.get("page_scope"),
             "dom_count": cdp_data.get("dom_count", 0),
@@ -542,16 +441,22 @@ class PerformanceMonitor:
             "echarts_instances": cdp_data.get("echarts_instances", 0),
             "canvas_count": cdp_data.get("canvas_count", 0),
             "video_instances": cdp_data.get("video_instances", 0),
-            "webrtc_fps": cdp_data.get("webrtc_fps"),
+            "render_fps": render_fps,
+            "webrtc_fps": render_fps,
             "chrome_pid": chrome_data.get("chrome_pid"),
             "chrome_cpu_percent": chrome_data.get("chrome_cpu_percent"),
             "chrome_cpu_raw_percent": chrome_data.get("chrome_cpu_raw_percent"),
             "chrome_memory_mb": chrome_data.get("chrome_memory_mb"),
-            "ue_pid": ue_data.get("ue_pid"),
-            "ue_cpu_percent": ue_data.get("ue_cpu_percent"),
-            "ue_cpu_raw_percent": ue_data.get("ue_cpu_raw_percent"),
-            "ue_memory_mb": ue_data.get("ue_memory_mb"),
-            "ue_commit_mb": ue_data.get("ue_commit_mb"),
+            "render_pid": render_data.get("render_pid"),
+            "render_cpu_percent": render_data.get("render_cpu_percent"),
+            "render_cpu_raw_percent": render_data.get("render_cpu_raw_percent"),
+            "render_memory_mb": render_data.get("render_memory_mb"),
+            "render_commit_mb": render_data.get("render_commit_mb"),
+            "ue_pid": render_data.get("ue_pid"),
+            "ue_cpu_percent": render_data.get("ue_cpu_percent"),
+            "ue_cpu_raw_percent": render_data.get("ue_cpu_raw_percent"),
+            "ue_memory_mb": render_data.get("ue_memory_mb"),
+            "ue_commit_mb": render_data.get("ue_commit_mb"),
             "host_ram_load_percent": host_mem_data.get("host_ram_load_percent"),
             "host_commit_load_percent": host_mem_data.get("host_commit_load_percent"),
             "host_commit_avail_gb": host_mem_data.get("host_commit_avail_gb"),
@@ -642,6 +547,9 @@ class PerformanceMonitor:
                     metric_dict = {
                         "id": metric.id,
                         "task_id": task_id,
+                        "engine_type": snapshot.get("engine_type", "ue5"),
+                        "render_engine_label": snapshot.get("render_engine_label"),
+                        "fps_label": snapshot.get("fps_label"),
                         "timestamp": (metric.timestamp.isoformat() + "Z") if not metric.timestamp.isoformat().endswith("Z") else metric.timestamp.isoformat(),
                         "step_number": metric.step_number,
                         "page_scope": metric.page_scope,
@@ -652,10 +560,15 @@ class PerformanceMonitor:
                         "echarts_instances": metric.echarts_instances,
                         "canvas_count": metric.canvas_count,
                         "video_instances": metric.video_instances,
+                        "render_fps": metric.webrtc_fps,
                         "webrtc_fps": metric.webrtc_fps,
                         "chrome_pid": metric.chrome_pid,
                         "chrome_cpu_percent": metric.chrome_cpu_percent,
                         "chrome_memory_mb": metric.chrome_memory_mb,
+                        "render_pid": metric.ue_pid,
+                        "render_cpu_percent": metric.ue_cpu_percent,
+                        "render_memory_mb": metric.ue_memory_mb,
+                        "render_commit_mb": metric.ue_commit_mb,
                         "ue_pid": metric.ue_pid,
                         "ue_cpu_percent": metric.ue_cpu_percent,
                         "ue_memory_mb": metric.ue_memory_mb,
@@ -886,10 +799,25 @@ class PerformanceMonitor:
 
             self._ambient_stop_event.wait(timeout=interval_sec)
 
+    @staticmethod
+    def _enrich_render_aliases(rec: Dict[str, Any], adapter: Any) -> Dict[str, Any]:
+        """为环境历史时序记录统一补齐通用 render_* 语义字段与引擎标签"""
+        enriched = dict(rec)
+        enriched["engine_type"] = adapter.engine_type
+        enriched["render_engine_label"] = adapter.display_name
+        enriched["fps_label"] = adapter.fps_label
+        enriched["render_pid"] = enriched.get("render_pid") if enriched.get("render_pid") is not None else enriched.get("ue_pid")
+        enriched["render_cpu_percent"] = enriched.get("render_cpu_percent") if enriched.get("render_cpu_percent") is not None else enriched.get("ue_cpu_percent")
+        enriched["render_memory_mb"] = enriched.get("render_memory_mb") if enriched.get("render_memory_mb") is not None else enriched.get("ue_memory_mb")
+        enriched["render_commit_mb"] = enriched.get("render_commit_mb") if enriched.get("render_commit_mb") is not None else enriched.get("ue_commit_mb")
+        enriched["render_fps"] = enriched.get("render_fps") if enriched.get("render_fps") is not None else enriched.get("webrtc_fps")
+        return enriched
+
     def get_ambient_history(self, app_name: str, hours: float = 24.0, limit: int = 1000, downsample: bool = True) -> List[Dict[str, Any]]:
         """获取指定应用最近 hours 小时 (最高 24 小时) 的环境实时历史时序，支持自适应等间距智能降采样"""
         cutoff = datetime.datetime.utcnow() - datetime.timedelta(hours=hours)
         records: List[Dict[str, Any]] = []
+        adapter = get_engine_adapter_for_app(app_name)
 
         with self._lock:
             buf = self._ambient_buffers.get(app_name)
@@ -947,9 +875,9 @@ class PerformanceMonitor:
             sampled_indices = {int(round(i * step)) for i in range(limit)}
             sampled_indices.add(0)
             sampled_indices.add(total_count - 1)
-            return [records[i] for i in sorted(sampled_indices) if i < total_count]
+            records = [records[i] for i in sorted(sampled_indices) if i < total_count]
 
-        return records
+        return [self._enrich_render_aliases(rec, adapter) for rec in records]
 
     def get_all_apps_live_status(self) -> List[Dict[str, Any]]:
         """获取所有已配置应用的即时运行状态与专用提交量 (分项目独立检测)"""
@@ -959,22 +887,28 @@ class PerformanceMonitor:
         result = []
         for app_name in target_keys:
             cfg = apps_cfg.get(app_name, {})
-            ue_metrics = self.collect_ue_metrics(app_name, allow_fallback=False)
+            render_metrics = self.collect_render_metrics(app_name, allow_fallback=False)
             cdp_metrics = self.collect_cdp_metrics(app_name)
             title = (
                 settings.get_app_display_name(app_name)
                 if hasattr(settings, "get_app_display_name")
                 else (cfg.get("name") or cfg.get("title") or app_name)
             )
-            is_online = bool(ue_metrics.get("ue_pid")) or cdp_metrics.get("cdp_online", False)
+            is_online = bool(render_metrics.get("render_pid")) or cdp_metrics.get("cdp_online", False)
             result.append({
                 "app_name": app_name,
                 "title": title,
+                "engine_type": render_metrics.get("engine_type", "ue5"),
+                "render_engine_label": render_metrics.get("render_engine_label"),
                 "online": is_online,
-                "ue_pid": ue_metrics.get("ue_pid"),
-                "ue_memory_mb": ue_metrics.get("ue_memory_mb"),
-                "ue_commit_mb": ue_metrics.get("ue_commit_mb"),
-                "ue_cpu_percent": ue_metrics.get("ue_cpu_percent"),
+                "render_pid": render_metrics.get("render_pid"),
+                "render_memory_mb": render_metrics.get("render_memory_mb"),
+                "render_commit_mb": render_metrics.get("render_commit_mb"),
+                "render_cpu_percent": render_metrics.get("render_cpu_percent"),
+                "ue_pid": render_metrics.get("ue_pid"),
+                "ue_memory_mb": render_metrics.get("ue_memory_mb"),
+                "ue_commit_mb": render_metrics.get("ue_commit_mb"),
+                "ue_cpu_percent": render_metrics.get("ue_cpu_percent"),
                 "cdp_online": cdp_metrics.get("cdp_online", False)
             })
         return result

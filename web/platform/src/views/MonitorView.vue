@@ -75,7 +75,7 @@
               </span>
               <div style="display: flex; gap: 8px;">
                 <button v-for="app in liveAppsStatus" :key="app.app_name" @click="changeLiveApp(app.app_name)"
-                  type="button" :style="{
+                  type="button" :title="`${app.title} · 引擎: ${app.render_engine_label || (app.engine_type === 'webgl' ? 'WebGL 3D 渲染进程树' : '伴生 UE5 引擎')}`" :style="{
                     background: liveSelectedApp === app.app_name ? 'rgba(34, 199, 216, 0.15)' : 'rgba(30, 41, 59, 0.5)',
                     border: liveSelectedApp === app.app_name ? '1px solid #22c7d8' : '1px solid #334155',
                     color: liveSelectedApp === app.app_name ? '#22c7d8' : '#cbd5e1',
@@ -97,9 +97,9 @@
                       boxShadow: app.online ? '0 0 8px #00e676' : 'none'
                     }"></span>
                   <span>{{ app.title }}</span>
-                  <span v-if="app.online && app.ue_commit_mb"
+                  <span v-if="app.online && (app.render_commit_mb || app.ue_commit_mb)"
                     style="font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(255, 145, 0, 0.2); color: #ff9100; font-weight: 700;">
-                    {{ (app.ue_commit_mb / 1024).toFixed(1) }}G Commit
+                    {{ ((app.render_commit_mb ?? app.ue_commit_mb) / 1024).toFixed(1) }}G Commit
                   </span>
                   <span v-else-if="app.online" style="font-size: 11px; color: #00e676; font-weight: 600;">
                     在线
@@ -158,24 +158,24 @@
             </div>
 
             <div class="kpi-card green"
-              :title="`Windows 任务管理器全景视点:\n物理内存 (RAM/WorkingSet): ${liveSnapshot.ue_memory_mb || 0} MB\n专用提交量 (Private Commit): ${liveSnapshot.ue_commit_mb ? (liveSnapshot.ue_commit_mb / 1024).toFixed(2) + ' GB (' + liveSnapshot.ue_commit_mb + ' MB)' : '0 MB'}\n整机虚拟提交负荷: ${liveSnapshot.host_commit_load_percent || 0}% (防 OOM 核心指标)\n整机物理内存负荷: ${liveSnapshot.host_ram_load_percent || 0}%\nCPU 占用: ${liveSnapshot.ue_cpu_percent || 0}% (${liveSnapshot.cpu_cores || 12}核对齐)`"
+              :title="`Windows 任务管理器全景视点 (${activeMonitorEngineMeta.processHint}):\n物理内存 (RAM/WorkingSet): ${liveSnapshot.render_memory_mb ?? liveSnapshot.ue_memory_mb ?? 0} MB\n专用提交量 (Private Commit): ${(liveSnapshot.render_commit_mb ?? liveSnapshot.ue_commit_mb) ? ((liveSnapshot.render_commit_mb ?? liveSnapshot.ue_commit_mb) / 1024).toFixed(2) + ' GB (' + (liveSnapshot.render_commit_mb ?? liveSnapshot.ue_commit_mb) + ' MB)' : '0 MB'}\n整机虚拟提交负荷: ${liveSnapshot.host_commit_load_percent || 0}% (防 OOM 核心指标)\n整机物理内存负荷: ${liveSnapshot.host_ram_load_percent || 0}%\nCPU 占用: ${liveSnapshot.render_cpu_percent ?? liveSnapshot.ue_cpu_percent ?? 0}% (${liveSnapshot.cpu_cores || 12}核对齐)`"
               style="cursor: help;">
-              <div class="kpi-title">伴生 UE5 (Commit / RAM)</div>
+              <div class="kpi-title">{{ activeMonitorEngineMeta.cardTitle }}</div>
               <div class="kpi-val" style="color: #00e676;">
-                <span v-if="liveSnapshot.ue_commit_mb" style="color: #ff9100;">{{ (liveSnapshot.ue_commit_mb /
+                <span v-if="liveSnapshot.render_commit_mb || liveSnapshot.ue_commit_mb" style="color: #ff9100;">{{ (((liveSnapshot.render_commit_mb ?? liveSnapshot.ue_commit_mb) || 0) /
                   1024).toFixed(1) }} <span style="font-size: 13px;">GB Commit</span></span>
-                <span v-else>{{ liveSnapshot.ue_memory_mb || 0 }} <span style="font-size: 14px;">MB</span></span>
-                <span style="font-size: 12px; color: #a0aec0; margin-left: 6px;">/ {{ liveSnapshot.ue_memory_mb || 0 }}M
+                <span v-else>{{ liveSnapshot.render_memory_mb ?? liveSnapshot.ue_memory_mb ?? 0 }} <span style="font-size: 14px;">MB</span></span>
+                <span style="font-size: 12px; color: #a0aec0; margin-left: 6px;">/ {{ liveSnapshot.render_memory_mb ?? liveSnapshot.ue_memory_mb ?? 0 }}M
                   RAM</span>
               </div>
               <div class="kpi-sub">
-                CPU: {{ liveSnapshot.ue_cpu_percent || 0 }}% | 宿主机Commit: {{ liveSnapshot.host_commit_load_percent || 0
+                CPU: {{ liveSnapshot.render_cpu_percent ?? liveSnapshot.ue_cpu_percent ?? 0 }}% | 宿主机Commit: {{ liveSnapshot.host_commit_load_percent || 0
                 }}%
               </div>
             </div>
 
             <div class="kpi-card warning"
-              :title="`NVIDIA 官方驱动实时 3D 核心硬件负载: ${liveSnapshot.gpu_usage_percent || 0}%\n采样源: nvidia-smi 驱动级瞬时切片 (包含 UE5 渲染引擎、DWM 桌面窗口管理器与 Chromium 画面合成器总计；任务管理器单进程估算约 24% 左右)`"
+              :title="`NVIDIA 官方驱动实时 3D 核心硬件负载: ${liveSnapshot.gpu_usage_percent || 0}%\n采样源: nvidia-smi 驱动级瞬时切片 (包含 ${activeMonitorEngineMeta.gpuHint}、DWM 桌面窗口管理器与 Chromium 画面合成器总计)`"
               style="cursor: help;">
               <div class="kpi-title">GPU 3D 渲染 / 显存</div>
               <div class="kpi-val" style="color: #ffb300;">{{ liveSnapshot.gpu_usage_percent || 0 }}%</div>
