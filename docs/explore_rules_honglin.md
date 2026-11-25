@@ -27,10 +27,29 @@
    - 严格遵守矿山大屏“三大铁律”：UI 必须忠于 API，动态必须流动，数据不能违背物理常识。
    - 对异常数字（如负人数、`NaN`/`undefined`、超现实数值）进行最高级别报警。
 
-### 二、全量菜单结构与导航映射表（宏磷矿山大屏基准）
-
-> 说明：待首次全量探索或实机采集后，可在此补充实际一级/二级菜单映射表。
+### 二、全量菜单结构与导航映射表（宏磷矿山实际大屏基准）
 
 | 序号 | 一级菜单 | 二级菜单 | 用例名称 | 备注 |
 |:---:|---|---|---|---|
-| **1** | **首页** | 矿山总览 | test_home_overview | 系统初始默认页面（待首次探索自动补全其余菜单） |
+| **1** | **矿山总览** | 矿山实景 | test_home_overview | 左侧顶栏 · 悬停【矿山总览】展开下拉项点击进入（路由: `/home/overview`） |
+| **2** | **矿山总览** | 矿山证照 | test_documents_management | 左侧顶栏 · 悬停【矿山总览】展开下拉项点击进入（路由: `/home/documents`） |
+| **3** | **矿山总览** | 资料管理 | test_knowledge_base | 左侧顶栏 · 悬停【矿山总览】展开下拉项点击进入（路由: `/home/knowledge-base`） |
+| **4** | **安全管理** | 安全管理统计 | test_safety_management_overview | 左侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/overview`） |
+| **5** | **安全管理** | AI视频监控 | test_safety_video_monitoring | 左侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/video-monitoring`） |
+| **6** | **安全管理** | 双控机制 | test_emergency_management | 左侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/emergency-management`） |
+| **7** | **安全管理** | 智能风机 | test_production_smart_fan_ylx | 左侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/production-management/smart-fan-ylx`） |
+| **8** | **安全管理** | 井下环境监测 | test_safety_environment_monitoring | 左侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/environment-monitoring`） |
+| **9** | **安全管理** | 人员定位 | test_safety_personnel_positioning | 左侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/personnel-positioning`） |
+| **10** | **安全管理** | 车辆定位 | test_safety_vehicle_positioning | 左侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/vehicle-positioning`） |
+| **11** | **安全管理** | 应急救援 | test_safety_underground_rescue_measures | 左侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/emergency-rescue/underground-rescue-measures`） |
+| **12** | **安全管理** | 安全培训 | test_safety_education_training | 左侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/education-training`） |
+| **13** | **生产管理** | 生产管理 | test_production_management_overview | 左侧顶栏 · 悬停【生产管理】展开下拉项点击进入（路由: `/production-management/overview`） |
+| **14** | **设备管理** | 设备管理一张图 | test_equipment_management | 右侧顶栏 · 悬停【设备管理】展开下拉项点击进入（路由: `/equipment-management`） |
+| **15** | **地质保障** | 地质保障 | test_geology_support | 右侧顶栏 · 悬停【地质保障】展开下拉项点击进入（路由: `/geology-support/geology-overview`） |
+| **16** | **地质保障** | 动态管理 | test_geology_engineering_dynamic_management | 右侧顶栏 · 悬停【地质保障】展开下拉项点击进入（路由: `/geology-support/geology-engineering-dynamic-management`） |
+| **17** | **地质保障** | 开采计划 | test_geology_mining_plan_management | 右侧顶栏 · 悬停【地质保障】展开下拉项点击进入（路由: `/geology-support/mining-plan-management`） |
+| **18** | **地质保障** | 稳定分析 | test_geology_engineering_geology_stability_analysis | 右侧顶栏 · 悬停【地质保障】展开下拉项点击进入（路由: `/geology-support/engineering-geology-stability-analysis`） |
+| **19** | **地质保障** | 耦合分析 | test_geology_engineering_geology_content_panel | 右侧顶栏 · 悬停【地质保障】展开下拉项点击进入（路由: `/geology-support/engineering-geology-content-panel`） |
+| **20** | **地质保障** | 地压监测 | test_geology_engineering_ground_pressure_monitoring | 右侧顶栏 · 悬停【地质保障】展开下拉项点击进入（路由: `/geology-support/ground-pressure-monitoring`） |
+| **21** | **地质保障** | 边坡监测 | test_geology_dangerous_rock_monitoring | 右侧顶栏 · 悬停【地质保障】展开下拉项点击进入（路由: `/geology-support/dangerous-rock-monitoring`） |
+| **22** | **地质保障** | 水文地质 | test_geology_hydrogeology_monitoring | 右侧顶栏 · 悬停【地质保障】展开下拉项点击进入（路由: `/geology-engineering/hydrogeology-monitoring`） |

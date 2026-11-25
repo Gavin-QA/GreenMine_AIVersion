@@ -27,10 +27,29 @@
    - 严格遵守矿山大屏“三大铁律”：UI 必须忠于 API，动态必须流动，数据不能违背物理常识。
    - 对异常数字（如负人数、`NaN`/`undefined`、超现实数值）进行最高级别报警。
 
-### 二、全量菜单结构与导航映射表（鱼林溪矿山大屏基准）
-
-> 说明：待首次全量探索或实机采集后，可在此补充实际一级/二级菜单映射表。
+### 二、全量菜单结构与导航映射表（鱼林溪矿山实际大屏基准）
 
 | 序号 | 一级菜单 | 二级菜单 | 用例名称 | 备注 |
 |:---:|---|---|---|---|
-| **1** | **首页** | 矿山总览 | test_home_overview | 系统初始默认页面（待首次探索自动补全其余菜单） |
+| **1** | **地质保障** | 地质保障 | test_geology_support | 左侧顶栏 · 悬停【地质保障】展开下拉项点击进入（路由: `/geology-support`） |
+| **2** | **生产管理** | 生产管理 | test_production_management_overview | 左侧顶栏 · 悬停【生产管理】展开下拉项点击进入（路由: `/production-management/overview`） |
+| **3** | **生产管理** | 能耗管理 | test_production_energy_management | 左侧顶栏 · 悬停【生产管理】展开下拉项点击进入（路由: `/production-management/energy-management`） |
+| **4** | **生产管理** | 胶带管理 | test_production_belt_management | 左侧顶栏 · 悬停【生产管理】展开下拉项点击进入（路由: `/production-management/belt-management`） |
+| **5** | **设备管理** | 设备管理 | test_equipment_management | 左侧顶栏 · 点击【设备管理】直接进入（路由: `/equipment-management`） |
+| **6** | **数据总览** | 数据总览 | test_data_overview | 左侧顶栏 · 点击【数据总览】直接进入（路由: `/data-overview`） |
+| **7** | **首页** | 首页总览 | test_home_overview | 右侧顶栏 · 悬停【首页】展开下拉项点击进入（路由: `/home/overview`） |
+| **8** | **首页** | 证照管理 | test_documents_management | 右侧顶栏 · 悬停【首页】展开下拉项点击进入（路由: `/home/documents`） |
+| **9** | **首页** | 矿山文档 | test_knowledge_base | 右侧顶栏 · 悬停【首页】展开下拉项点击进入（路由: `/home/knowledge-base`） |
+| **10** | **安全管理** | 安全总览 | test_safety_management_overview | 右侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/overview`） |
+| **11** | **安全管理** | 视频监控 | test_safety_video_monitoring | 右侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/video-monitoring`） |
+| **12** | **安全管理** | 人员定位 | test_safety_personnel_positioning | 右侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/personnel-positioning`） |
+| **13** | **安全管理** | 矿井通风管理 | test_safety_mine_ventilation | 右侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/mine-ventilation`） |
+| **14** | **安全管理** | 安全教育培训 | test_safety_education_training | 右侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/education-training`） |
+| **15** | **安全管理** | 人员管理 | test_safety_personnel | 右侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/personnel-management`） |
+| **16** | **安全管理** | 地下环境监测 | test_safety_environment_monitoring | 右侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/environment-monitoring`） |
+| **17** | **安全管理** | 双控管理 | test_emergency_management | 右侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/emergency-management`） |
+| **18** | **安全管理** | 井下救援措施 | test_safety_underground_rescue_measures | 右侧顶栏 · 悬停【安全管理】展开下拉项点击进入（路由: `/safety-management/emergency-rescue/underground-rescue-measures`） |
+| **19** | **智能管控** | 智能压风 | test_production_smart_pressure | 右侧顶栏 · 悬停【智能管控】展开下拉项点击进入（路由: `/production-management/smart-pressure`） |
+| **20** | **智能管控** | 智能风机 | test_production_smart_fan_ylx | 右侧顶栏 · 悬停【智能管控】展开下拉项点击进入（路由: `/production-management/smart-fan-ylx`） |
+| **21** | **智能管控** | 智能供配电 | test_safety_smart_power_supply | 右侧顶栏 · 悬停【智能管控】展开下拉项点击进入（路由: `/safety-management/smart-power-supply`） |
+| **22** | **智能管控** | 智能水仓 | test_production_smart_water | 右侧顶栏 · 悬停【智能管控】展开下拉项点击进入（路由: `/production-management/smart-water`） |
