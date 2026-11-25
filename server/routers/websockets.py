@@ -39,7 +39,7 @@ async def websocket_task_logs(websocket: WebSocket, task_id: str):
     queue = task_manager.subscribe_logs(task_id)
 
     try:
-        recent = task_manager.get_logs(task_id, tail=50)
+        recent = task_manager.get_logs(task_id, tail=200)
 
         for line in recent:
             await websocket.send_text(line)

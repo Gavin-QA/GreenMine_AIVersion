@@ -139,11 +139,11 @@
         </div>
         <div class="status-row">
           <span class="status-row-left">
-            <span class="dot" :style="{ background: liveSnapshot.ue_online ? 'var(--accent-green)' : 'var(--accent-danger)' }"></span>
-            <span>UE5 伴生进程</span>
+            <span class="dot" :style="{ background: (liveSnapshot.render_online ?? liveSnapshot.ue_online) ? 'var(--accent-green)' : 'var(--accent-danger)' }"></span>
+            <span>{{ activeMonitorEngineMeta.sidebarProcessLabel }}</span>
           </span>
-          <span class="status-row-val" :style="{ color: liveSnapshot.ue_online ? 'var(--accent-green)' : 'var(--text-muted)' }">
-            {{ liveSnapshot.ue_online ? 'PID ' + liveSnapshot.ue_pid : '离线' }}
+          <span class="status-row-val" :style="{ color: (liveSnapshot.render_online ?? liveSnapshot.ue_online) ? 'var(--accent-green)' : 'var(--text-muted)' }">
+            {{ (liveSnapshot.render_online ?? liveSnapshot.ue_online) ? 'PID ' + (liveSnapshot.render_pid ?? liveSnapshot.ue_pid) : '离线' }}
           </span>
         </div>
         <div class="status-row">

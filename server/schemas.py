@@ -12,7 +12,7 @@ Electron Vision AI - 服务端 API 数据契约与 Pydantic 校验模型集 (Sch
 """
 
 from typing import Optional, List, Dict, Any, Union
-from pydantic import BaseModel, Field, field_serializer, field_validator
+from pydantic import BaseModel, Field, field_serializer, field_validator, model_validator
 import datetime
 
 
@@ -245,6 +245,20 @@ class PerformanceMetricResponse(BaseModel):
     # 独立 GPU 显卡开销
     gpu_usage_percent: Optional[float] = Field(default=None, description="独立显卡 GPU 3D 渲染核心负载占用百分比")
     gpu_memory_mb: Optional[float] = Field(default=None, description="独立显卡 VRAM 专用显存已用大小 (单位: MB)")
+
+    @model_validator(mode="after")
+    def sync_render_aliases(self):
+        if self.render_pid is None and self.ue_pid is not None:
+            self.render_pid = self.ue_pid
+        if self.render_cpu_percent is None and self.ue_cpu_percent is not None:
+            self.render_cpu_percent = self.ue_cpu_percent
+        if self.render_memory_mb is None and self.ue_memory_mb is not None:
+            self.render_memory_mb = self.ue_memory_mb
+        if self.render_commit_mb is None and self.ue_commit_mb is not None:
+            self.render_commit_mb = self.ue_commit_mb
+        if self.render_fps is None and self.webrtc_fps is not None:
+            self.render_fps = self.webrtc_fps
+        return self
 
     @field_serializer('timestamp', when_used='json')
     def serialize_metric_timestamp(self, v: datetime.datetime):

@@ -312,6 +312,7 @@ export function usePlatformStore() {
       if (engineType === 'webgl') {
         return {
           engineType: 'webgl',
+          sidebarProcessLabel: 'WebGL 3D 进程',
           cardTitle: 'WebGL 3D 进程树 (Commit / RAM)',
           chartTitle: 'WebGL 3D 渲染进程与帧率 / GPU (CPU / 内存 / FPS)',
           cpuName: '进程树 CPU (%)',
@@ -324,6 +325,7 @@ export function usePlatformStore() {
       }
       return {
         engineType: 'ue5',
+        sidebarProcessLabel: 'UE5 伴生进程',
         cardTitle: '伴生 UE5 (Commit / RAM)',
         chartTitle: '伴生 UE5 引擎与 WebRTC 像素流 / GPU (CPU / 内存 / FPS)',
         cpuName: 'UE5 CPU (%)',
@@ -2222,13 +2224,13 @@ export function usePlatformStore() {
 
         domChart.setOption({
 
-          title: { text: 'Chrome 渲染端指标 (DOM / Listeners / JSHeap)', textStyle: { color: '#8b9bb4', fontSize: 13 } },
+          title: { text: 'Chrome 渲染端指标 (DOM / Listeners / JSHeap)', top: 4, left: 4, textStyle: { color: '#8b9bb4', fontSize: 13 } },
 
           tooltip: commonTooltip,
 
-          legend: { data: ['DOM 节点数', '事件监听器', 'V8 JS堆 (MB)'], textStyle: { color: '#8b9bb4' } },
+          legend: { top: 28, left: 'center', data: ['DOM 节点数', '事件监听器', 'V8 JS堆 (MB)'], textStyle: { color: '#8b9bb4', fontSize: 11 } },
 
-          grid: { left: '3%', right: '4%', bottom: '15%', containLabel: true },
+          grid: { top: 64, left: '3%', right: '4%', bottom: '15%', containLabel: true },
 
           dataZoom: commonDataZoom,
 
@@ -2263,13 +2265,13 @@ export function usePlatformStore() {
 
         ueChart.setOption({
 
-          title: { text: meta.chartTitle, textStyle: { color: '#8b9bb4', fontSize: 13 } },
+          title: { text: meta.chartTitle, top: 4, left: 4, textStyle: { color: '#8b9bb4', fontSize: 13 } },
 
           tooltip: commonTooltip,
 
-          legend: { data: [meta.cpuName, meta.ramName, meta.commitName, meta.fpsName], textStyle: { color: '#8b9bb4' } },
+          legend: { top: 28, left: 'center', data: [meta.cpuName, meta.ramName, meta.commitName, meta.fpsName], textStyle: { color: '#8b9bb4', fontSize: 11 } },
 
-          grid: { left: '3%', right: '4%', bottom: '15%', containLabel: true },
+          grid: { top: 64, left: '3%', right: '4%', bottom: '15%', containLabel: true },
 
           dataZoom: commonDataZoom,
 

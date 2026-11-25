@@ -441,10 +441,41 @@ class TaskManager:
             return False
 
     def get_logs(self, task_id: str, tail: int = 200) -> List[str]:
-        """获取任务当前的内存日志切片"""
+        """获取任务当前的内存日志切片；若为服务重启后或磁盘热同步的历史任务，则自动从运行目录 .log 文件兜底读取"""
         with self._lock:
             buf = self.log_buffers.get(task_id, [])
-            return buf[-tail:] if tail > 0 else buf
+            if buf:
+                return buf[-tail:] if tail > 0 else list(buf)
+
+        # 内存缓冲为空时，兜底读取磁盘运行目录下的日志文件
+        db = SessionLocal()
+        try:
+            task = db.query(TaskRun).filter(TaskRun.id == task_id).first()
+            if not task or not task.run_dir:
+                return []
+            run_path = PROJECT_ROOT / "reports" / "runs" / task.run_dir
+            if not run_path.is_dir():
+                return []
+            log_candidates = list(run_path.glob("*.log"))
+            if not log_candidates:
+                return []
+
+            preferred = None
+            for name in ("explorer.log", "smoke_tour.log"):
+                cand = run_path / name
+                if cand.is_file() and cand.stat().st_size > 0:
+                    preferred = cand
+                    break
+            if not preferred:
+                preferred = max(log_candidates, key=lambda p: p.stat().st_size)
+
+            lines = preferred.read_text(encoding="utf-8", errors="replace").splitlines()
+            return lines[-tail:] if tail > 0 else lines
+        except Exception as e:
+            logger.debug(f"[TaskManager] 兜底读取任务 [{task_id}] 磁盘日志失败: {e}")
+            return []
+        finally:
+            db.close()
 
     def subscribe_logs(self, task_id: str) -> asyncio.Queue:
         """创建针对特定任务的 WebSocket 日志广播通道"""

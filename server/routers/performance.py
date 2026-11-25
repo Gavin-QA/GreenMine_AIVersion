@@ -3,7 +3,9 @@
 """
 
 import datetime
+import json
 import logging
+from pathlib import Path
 from typing import List, Optional, Dict, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Path as FastPath
@@ -23,6 +25,7 @@ from ..performance_monitor import performance_monitor
 
 logger = logging.getLogger("server.performance")
 router = APIRouter()
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 @router.get(
     "/api/metrics/live/snapshot",
@@ -38,7 +41,7 @@ def get_live_performance_snapshot(
 ):
 
     snapshot = performance_monitor.collect_full_snapshot(app_name=app_name)
-
+ 
     return LivePerformanceSnapshotResponse(**snapshot)
 
 
@@ -118,9 +121,25 @@ def get_task_metrics(
 
     total_count = query.count()
 
-    # 若尚未入库，尝试从历史 reports/runs/**/memory_timeline.json 中自动回填历史数据
+    # 若尚未入库，或旧版回填缺失 ue_memory_mb/chrome_memory_mb，从磁盘 memory_timeline.json 自动回填/补刷
+    def _extract_timeline_memory_fields(item: Dict[str, Any]) -> Dict[str, Optional[float]]:
+        comp_mem = item.get("companion_mem_mb")
+        launcher_mem = item.get("launcher_mem_mb")
+        host_load = item.get("host_load_percent")
+        comp_val = float(comp_mem) if comp_mem is not None and float(comp_mem) > 0 else None
+        launcher_val = float(launcher_mem) if launcher_mem is not None and float(launcher_mem) > 0 else None
+        render_mem = comp_val if comp_val is not None else launcher_val
+        host_val = float(host_load) if host_load is not None else None
+        return {
+            "ue_memory_mb": render_mem,
+            "chrome_memory_mb": launcher_val,
+            "host_ram_load_percent": host_val,
+        }
 
-    if total_count == 0:
+    needs_initial_backfill = (total_count == 0)
+    needs_memory_patch = (total_count > 0 and query.filter(PerformanceMetric.ue_memory_mb.isnot(None)).count() == 0)
+
+    if needs_initial_backfill or needs_memory_patch:
         task = db.query(TaskRun).filter(TaskRun.id == task_id).first()
 
         if task and task.run_dir:
@@ -140,41 +159,73 @@ def get_task_metrics(
 
                     timeline = data.get("timeline", [])
 
-                    new_records = []
+                    if needs_initial_backfill:
+                        new_records = []
+                        for item in timeline:
+                            ts = datetime.datetime.fromtimestamp(item.get("timestamp", 0))
+                            mem_fields = _extract_timeline_memory_fields(item)
+                            pm = PerformanceMetric(
+                                task_id=task_id,
+                                timestamp=ts,
+                                step_number=None,
+                                page_scope=item.get("page_scope"),
+                                dom_count=item.get("dom_nodes", 0),
+                                listeners_count=item.get("js_event_listeners", 0),
+                                js_heap_mb=item.get("js_heap_used_mb", 0.0),
+                                js_heap_total_mb=item.get("js_heap_total_mb", 0.0),
+                                echarts_instances=item.get("echarts_instances", 0),
+                                canvas_count=item.get("canvas_count", 0),
+                                video_instances=item.get("video_count", 0),
+                                ue_memory_mb=mem_fields["ue_memory_mb"],
+                                chrome_memory_mb=mem_fields["chrome_memory_mb"],
+                                host_ram_load_percent=mem_fields["host_ram_load_percent"],
+                            )
+                            db.add(pm)
+                            new_records.append(pm)
 
-                    for item in timeline:
-                        ts = datetime.datetime.fromtimestamp(item.get("timestamp", 0))
-
-                        pm = PerformanceMetric(
-                            task_id=task_id,
-                            timestamp=ts,
-                            step_number=None,
-                            page_scope=item.get("page_scope"),
-                            dom_count=item.get("dom_nodes", 0),
-                            listeners_count=item.get("js_event_listeners", 0),
-                            js_heap_mb=item.get("js_heap_used_mb", 0.0),
-                            js_heap_total_mb=item.get("js_heap_total_mb", 0.0),
-                            echarts_instances=item.get("echarts_instances", 0),
-                            canvas_count=item.get("canvas_count", 0),
-                            video_instances=item.get("video_count", 0),
+                        db.commit()
+                        query = (
+                            db.query(PerformanceMetric)
+                            .filter(PerformanceMetric.task_id == task_id)
+                            .order_by(PerformanceMetric.timestamp.asc())
                         )
-
-                        db.add(pm)
-
-                        new_records.append(pm)
-
-                    db.commit()
-
-                    query = (
-                        db.query(PerformanceMetric)
-                        .filter(PerformanceMetric.task_id == task_id)
-                        .order_by(PerformanceMetric.timestamp.asc())
-                    )
-
-                    total_count = len(new_records)
+                        total_count = len(new_records)
+                    elif needs_memory_patch and timeline:
+                        existing_rows = query.all()
+                        updated = False
+                        if len(existing_rows) == len(timeline):
+                            for row, item in zip(existing_rows, timeline):
+                                mem_fields = _extract_timeline_memory_fields(item)
+                                if mem_fields["ue_memory_mb"] is not None:
+                                    row.ue_memory_mb = mem_fields["ue_memory_mb"]
+                                    updated = True
+                                if mem_fields["chrome_memory_mb"] is not None:
+                                    row.chrome_memory_mb = mem_fields["chrome_memory_mb"]
+                                if mem_fields["host_ram_load_percent"] is not None:
+                                    row.host_ram_load_percent = mem_fields["host_ram_load_percent"]
+                        else:
+                            # 若点数存在差异，按时间戳最近邻对齐补刷
+                            tl_pairs = [
+                                (float(item.get("timestamp", 0)), _extract_timeline_memory_fields(item))
+                                for item in timeline
+                                if item.get("timestamp")
+                            ]
+                            if tl_pairs:
+                                for row in existing_rows:
+                                    row_ts = row.timestamp.timestamp() if row.timestamp else 0.0
+                                    _, best_fields = min(tl_pairs, key=lambda pair: abs(pair[0] - row_ts))
+                                    if best_fields["ue_memory_mb"] is not None:
+                                        row.ue_memory_mb = best_fields["ue_memory_mb"]
+                                        updated = True
+                                    if best_fields["chrome_memory_mb"] is not None:
+                                        row.chrome_memory_mb = best_fields["chrome_memory_mb"]
+                                    if best_fields["host_ram_load_percent"] is not None:
+                                        row.host_ram_load_percent = best_fields["host_ram_load_percent"]
+                        if updated:
+                            db.commit()
 
                 except Exception as e:
-                    logger.debug(f"回填历史 memory_timeline.json 异常: {e}")
+                    logger.debug(f"回填或补刷历史 memory_timeline.json 异常: {e}")
 
     if total_count == 0:
         return []
