@@ -401,14 +401,26 @@
             </div>
 
             <div class="form-group">
-              <label class="form-label required">客户端启动器绝对路径 (exe_path)</label>
-              <div style="display: flex; gap: 8px;">
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <label class="form-label required">客户端启动器绝对路径 (exe_path)</label>
+                <button
+                  type="button"
+                  class="btn"
+                  style="background: linear-gradient(135deg, rgba(0, 230, 118, 0.2), rgba(34, 199, 216, 0.2)); color: #00e676; border: 1px solid rgba(0, 230, 118, 0.4); padding: 2px 10px; font-size: 11px; font-weight: 700; border-radius: 4px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;"
+                  @click="inspectLocalAppConfig"
+                  :disabled="isInspectingLocal"
+                  title="要求该客户端已在本地启动并配置过。系统将自动解析其 %APPDATA%/config.json 并瞬间补齐全套参数"
+                >
+                  <span>{{ isInspectingLocal ? '⏳ 读取分析中...' : '⚡ 从本地启动器读取并补齐配置' }}</span>
+                </button>
+              </div>
+              <div style="display: flex; gap: 8px; margin-top: 4px;">
                 <input
                   v-model="appForm.exe_path"
                   type="text"
                   class="form-control mono"
                   style="flex: 1;"
-                  placeholder="例如: D:\LargeScreen\honglin\se-launcher.exe"
+                  placeholder="例如: D:\LargeScreen\honglin\se-launcher-honglin\se-launcher-honglin.exe"
                 />
                 <button
                   type="button"
@@ -420,6 +432,9 @@
                   {{ isTestingPath ? '⏳ 检测中...' : '🔍 实测路径' }}
                 </button>
               </div>
+              <span class="form-hint" style="margin-top: 4px; display: block; color: #64748b;">
+                💡 <b>自动补齐指南</b>：输入本地已配置启动器的 <code>.exe</code> 路径后点击上方绿色按钮，系统将自动从其本地配置文件 (<code>%APPDATA%/config.json</code>) 中无损提取架构、伴生进程、生产接口基地址与大屏标题并一键填满表单！
+              </span>
               <div v-if="pathTestResult" style="margin-top: 6px; font-size: 12px; font-weight: 600;" :style="{ color: pathTestResult.valid ? '#00e676' : '#ff5252' }">
                 {{ pathTestResult.valid ? '✅ ' : '❌ ' }}{{ pathTestResult.message }}
               </div>

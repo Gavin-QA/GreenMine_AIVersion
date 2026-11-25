@@ -438,6 +438,125 @@ def test_app_exe_path(payload: dict):
 
 
 @router.post(
+    "/api/system/apps/inspect-local",
+    tags=["1. 平台全局总览与控制"],
+    summary="从本地已就绪启动器配置中精准提取并补齐应用参数",
+    description="解析本地 %APPDATA%/se-launcher-<key>/config.json，要求该客户端必须已在本地启动并完成配置。",
+)
+def inspect_local_app_config(payload: dict):
+    raw_path = str(payload.get("exe_path") or "").strip()
+    if not raw_path:
+        raise HTTPException(status_code=400, detail="请先提供启动器可执行文件绝对路径 (exe_path)")
+
+    p = Path(raw_path)
+    if not p.exists() or not p.is_file():
+        raise HTTPException(status_code=400, detail=f"指定的客户端可执行文件不存在: {raw_path}")
+
+    # 从文件名中提取 key
+    import re
+    m = re.search(r"se-launcher-([a-zA-Z0-9_-]+)\.exe", p.name, re.I)
+    key = m.group(1).lower() if m else p.stem.replace("se-launcher-", "").lower()
+
+    appdata = os.getenv("APPDATA") or ""
+    if not appdata:
+        raise HTTPException(status_code=500, detail="未检测到宿主机 APPDATA 环境变量")
+
+    appdata_dir = Path(appdata) / f"se-launcher-{key}"
+    cfg_file = appdata_dir / "config.json"
+
+    if not cfg_file.exists():
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"未在本地检测到客户端配置！找不到配置文件: {cfg_file}。"
+                f"必须先在本地双击启动一次该客户端并完成界面配置，才能一键自动读取。"
+            )
+        )
+
+    try:
+        with open(cfg_file, "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+    except Exception as e_json:
+        raise HTTPException(status_code=400, detail=f"解析本地启动器配置文件失败: {e_json}")
+
+    ue_name = cfg.get("UEName") or key
+    ue_dist = (cfg.get("UE_DIST") or "").strip()
+    big_screen_dist = (cfg.get("BIG_SCREEN_DIST") or "").strip()
+    nplusone = (cfg.get("nplusoneUrl") or "").strip()
+
+    # 严格根据本地 UE_DIST 是否存在且非空判定架构
+    is_ue5 = bool(ue_dist and os.path.exists(ue_dist))
+    engine_type = "ue5" if is_ue5 else "webgl"
+
+    ue_process_name = ""
+    if is_ue5:
+        try:
+            exes = [f for f in os.listdir(ue_dist) if f.endswith(".exe")]
+            ue_process_name = exes[0] if exes else f"{ue_name}.exe"
+        except Exception:
+            ue_process_name = f"{ue_name}.exe"
+
+    # 尝试从本地已配置的前端包中提取页面标题
+    expected_title = "主界面"
+    if big_screen_dist and os.path.exists(big_screen_dist):
+        for candidate in ["index.html", "main.html"]:
+            c_path = Path(big_screen_dist) / candidate
+            if c_path.exists():
+                try:
+                    with open(c_path, "r", encoding="utf-8", errors="ignore") as fp:
+                        html_text = fp.read()
+                        tm = re.search(r"<title>(.*?)</title>", html_text, re.I)
+                        if tm and tm.group(1).strip():
+                            expected_title = tm.group(1).strip()
+                            break
+                except Exception:
+                    pass
+
+    # 中文名称与简称映射
+    name_map = {
+        "zhaiwan": ("寨湾矿山 (Zhaiwan)", "寨湾"),
+        "liwutong": ("里伍铜矿山 (Liwutong)", "里伍铜"),
+        "honglin": ("宏磷矿山 (Honglin)", "宏磷"),
+        "yulinxi": ("鱼林溪矿山 (Yulinxi)", "鱼林溪"),
+        "tianrui": ("四川天瑞矿山 (Tianrui)", "天瑞"),
+    }
+    full_name, short_name = name_map.get(key, (f"{key.title()} 矿山 ({key.title()})", key.title()))
+    desc_str = f"{full_name}（伴生 UE5 像素流大屏系统）" if is_ue5 else f"{full_name}（MineScope 纯前端 3D 大屏系统）"
+
+    return {
+        "success": True,
+        "message": f"成功从本地配置 (%APPDATA%\\se-launcher-{key}) 提取并补齐参数！",
+        "key": key,
+        "name": full_name,
+        "short_name": short_name,
+        "desc": desc_str,
+        "exe_path": str(p),
+        "engine_type": engine_type,
+        "ue_process_name": ue_process_name,
+        "orbit_mouse_button": "right" if is_ue5 else "left",
+        "expected_page_url": "main.html",
+        "expected_page_title": expected_title,
+        "debug_port": 9223,
+        "startup_timeout": 40.0 if is_ue5 else 30.0,
+        "start_delay": 15.0,
+        "no_proxy": "127.0.0.1,localhost,::1",
+        "viewport": {
+            "width": 2560,
+            "height": 1440,
+            "device_pixel_ratio": 1.5
+        },
+        "zentao_product_id": 11,
+        "zentao_project_id": 0,
+        "zentao_execution_id": 0,
+        "env_check_enabled": bool(nplusone),
+        "env_check_expected": "prod",
+        "env_check_prod_url": nplusone,
+        "env_check_test_url": "",
+        "source_cfg_file": str(cfg_file)
+    }
+
+
+@router.post(
     "/api/system/apps",
     tags=["1. 平台全局总览与控制"],
     summary="新增矿山大屏应用项目配置",

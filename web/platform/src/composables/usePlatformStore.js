@@ -3440,6 +3440,50 @@ export function usePlatformStore() {
       }
     }
 
+    const isInspectingLocal = ref(false);
+
+    async function inspectLocalAppConfig() {
+      if (!appForm.exe_path) {
+        showToast('路径为空', '请先在启动器路径栏输入 .exe 的绝对路径', 'warning');
+        return;
+      }
+      isInspectingLocal.value = true;
+      try {
+        const res = await fetch(`${apiBase}/api/system/apps/inspect-local`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ exe_path: appForm.exe_path })
+        });
+        const result = await res.json();
+        if (!res.ok) {
+          throw new Error(result.detail || '未检测到本地有效配置');
+        }
+
+        // 一键回填到表单中
+        appForm.key = result.key;
+        appForm.name = result.name;
+        appForm.short_name = result.short_name;
+        appForm.desc = result.desc;
+        appForm.engine_type = result.engine_type;
+        appForm.ue_process_name = result.ue_process_name;
+        appForm.orbit_mouse_button = result.orbit_mouse_button;
+        appForm.expected_page_url = result.expected_page_url;
+        appForm.expected_page_title = result.expected_page_title;
+        appForm.startup_timeout = result.startup_timeout;
+        appForm.start_delay = result.start_delay;
+        appForm.no_proxy = result.no_proxy;
+        if (result.viewport) Object.assign(appForm.viewport, result.viewport);
+        if (result.env_check_prod_url) appForm.env_check_prod_url = result.env_check_prod_url;
+        appForm.env_check_enabled = Boolean(result.env_check_enabled);
+
+        showToast('读取并补齐成功', result.message || '已成功从本地启动器环境提取全部配置！', 'success');
+      } catch (err) {
+        showToast('无法读取配置', String(err.message || err), 'error');
+      } finally {
+        isInspectingLocal.value = false;
+      }
+    }
+
     async function saveAppConfig() {
       if (isSavingApp.value) return;
       const cleanKey = String(appForm.key || '').trim().toLowerCase();
@@ -4268,11 +4312,13 @@ export function usePlatformStore() {
       isSavingApp,
       isTestingPath,
       pathTestResult,
+      isInspectingLocal,
       appForm,
       openCreateAppModal,
       openEditAppModal,
       closeAppModal,
       testAppExePath,
+      inspectLocalAppConfig,
       saveAppConfig,
       deleteAppConfig,
       switchGlobalActiveApp
