@@ -395,3 +395,151 @@ def trigger_system_cleanup(
     return result
 
 
+async def _broadcast_apps_change(action: str, app_key: str):
+    """向前端 WebSocket 广播应用项目变动事件，促使所有页面静默热重载选项"""
+    from config.settings import settings
+    msg_str = json.dumps({
+        "type": "apps_config_updated",
+        "action": action,
+        "app_key": app_key,
+        "active_app": settings.active_app,
+        "timestamp": datetime.datetime.utcnow().isoformat() + "Z"
+    })
+    dead = set()
+    for ws in list(platform_subscribers):
+        try:
+            await ws.send_text(msg_str)
+        except Exception:
+            dead.add(ws)
+    for ws in dead:
+        platform_subscribers.discard(ws)
+
+
+@router.post(
+    "/api/system/apps/test-path",
+    tags=["1. 平台全局总览与控制"],
+    summary="校验被测客户端启动器路径可达性",
+    description="在保存前实测客户端 exe_path 是否存在于宿主机磁盘，排查手误或失效路径。",
+)
+def test_app_exe_path(payload: dict):
+    raw_path = str(payload.get("exe_path") or "").strip()
+    if not raw_path:
+        return {"valid": False, "message": "启动路径为空"}
+    p = Path(raw_path)
+    if not p.exists():
+        return {"valid": False, "message": f"路径不存在: {raw_path}"}
+    if not p.is_file():
+        return {"valid": False, "message": f"路径不是有效文件: {raw_path}"}
+    return {
+        "valid": True,
+        "message": f"路径有效 ({round(p.stat().st_size / (1024 * 1024), 1)} MB)",
+        "basename": p.name
+    }
+
+
+@router.post(
+    "/api/system/apps",
+    tags=["1. 平台全局总览与控制"],
+    summary="新增矿山大屏应用项目配置",
+    description="向 config.yaml 写入新项目配置，并自动生成配套 docs/explore_rules_<key>.md 骨架。",
+)
+async def create_app_config(payload: dict):
+    from config.settings import settings
+    app_key = str(payload.get("key") or "").strip().lower()
+    if not app_key:
+        raise HTTPException(status_code=400, detail="应用唯一代号 (key) 不能为空")
+
+    existing_keys = settings.get_app_keys()
+    if app_key in existing_keys:
+        raise HTTPException(status_code=400, detail=f"项目代号 '{app_key}' 已存在，请使用编辑功能或更换代号")
+
+    set_active = bool(payload.get("set_active", False))
+    try:
+        saved = settings.upsert_app(app_key, payload, set_as_active=set_active)
+        await _broadcast_apps_change("created", app_key)
+        return {
+            "success": True,
+            "message": f"项目 '{payload.get('name', app_key)}' 已成功添加！",
+            "app": saved,
+            "active_app": settings.active_app
+        }
+    except Exception as e:
+        logger.error(f"新增项目异常: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.put(
+    "/api/system/apps/{app_key}",
+    tags=["1. 平台全局总览与控制"],
+    summary="编辑修改现有矿山应用项目配置",
+    description="修改 config.yaml 中的指定应用配置，自动触发全局热重载与各页面菜单广播更新。",
+)
+async def update_app_config(app_key: str, payload: dict):
+    from config.settings import settings
+    clean_key = str(app_key or "").strip().lower()
+    if clean_key not in settings.get_app_keys():
+        raise HTTPException(status_code=404, detail=f"未找到项目 '{clean_key}'")
+
+    set_active = bool(payload.get("set_active", False))
+    try:
+        saved = settings.upsert_app(clean_key, payload, set_as_active=set_active)
+        await _broadcast_apps_change("updated", clean_key)
+        return {
+            "success": True,
+            "message": f"项目 '{clean_key}' 配置已成功更新！",
+            "app": saved,
+            "active_app": settings.active_app
+        }
+    except Exception as e:
+        logger.error(f"修改项目配置异常: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete(
+    "/api/system/apps/{app_key}",
+    tags=["1. 平台全局总览与控制"],
+    summary="删除指定矿山应用项目配置",
+    description="从 config.yaml 移除指定应用（至少保留 1 个生效项目，若删除当前活跃项自动回退至第一个）。",
+)
+async def delete_app_config(app_key: str):
+    from config.settings import settings
+    clean_key = str(app_key or "").strip().lower()
+    try:
+        settings.delete_app(clean_key)
+        await _broadcast_apps_change("deleted", clean_key)
+        return {
+            "success": True,
+            "message": f"项目 '{clean_key}' 已成功移除！",
+            "active_app": settings.active_app
+        }
+    except Exception as e:
+        logger.error(f"删除项目异常: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post(
+    "/api/system/active-app",
+    tags=["1. 平台全局总览与控制"],
+    summary="切换平台全局默认激活矿山项目",
+    description="修改 config.yaml 的 active_app 节点并触发热生效，向各端推流更新。",
+)
+async def set_active_app_endpoint(payload: dict):
+    from config.settings import settings
+    target_key = str(payload.get("active_app") or "").strip().lower()
+    if not target_key:
+        raise HTTPException(status_code=400, detail="目标 active_app 代号不能为空")
+
+    try:
+        settings.set_active_app(target_key)
+        await _broadcast_apps_change("active_switched", target_key)
+        return {
+            "success": True,
+            "message": f"当前激活测试项目已切换为 '{target_key}'",
+            "active_app": settings.active_app
+        }
+    except Exception as e:
+        logger.error(f"切换激活项目异常: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+

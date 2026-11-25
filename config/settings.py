@@ -20,6 +20,10 @@ class Settings:
     """自动化测试配置类（全局单一事实源）"""
 
     def __init__(self):
+        self.load()
+
+    def load(self):
+        """加载/重新加载配置"""
         # 1. 解析全局 config.yaml
         config_path = PROJECT_ROOT / "config.yaml"
         self._yaml_config = {}
@@ -268,6 +272,131 @@ class Settings:
             "project_id": int(app_cfg.get("zentao_project_id") or 0),
             "execution_id": int(app_cfg.get("zentao_execution_id") or 0)
         }
+
+    def reload(self):
+        """重新加载配置（支持热更新生效）"""
+        self.load()
+        return self
+
+    def _save_yaml_config(self) -> bool:
+        """原子级安全持久化写回 config.yaml 文件并保留备份"""
+        config_path = PROJECT_ROOT / "config.yaml"
+        bak_path = PROJECT_ROOT / "config.yaml.bak"
+        tmp_path = PROJECT_ROOT / "config.yaml.tmp"
+        try:
+            # 1. 备份现有配置
+            if config_path.exists():
+                import shutil
+                shutil.copy2(config_path, bak_path)
+
+            # 2. 格式化序列化到临时文件
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                yaml.dump(
+                    self._yaml_config,
+                    f,
+                    allow_unicode=True,
+                    sort_keys=False,
+                    default_flow_style=False,
+                    indent=2,
+                )
+
+            # 3. 原子重命名替换
+            if tmp_path.exists():
+                os.replace(tmp_path, config_path)
+            return True
+        except Exception as e:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except Exception:
+                    pass
+            raise RuntimeError(f"保存 config.yaml 异常: {e}")
+
+    def upsert_app(self, app_key: str, app_data: dict, set_as_active: bool = False) -> dict:
+        """新增或更新指定矿山应用配置，并原子持久化到 config.yaml"""
+        clean_key = str(app_key or "").strip().lower()
+        if not clean_key or not re.match(r"^[a-z0-9_-]+$", clean_key):
+            raise ValueError(f"应用代号 '{clean_key}' 不合法，必须由小写字母、数字、下划线或连字符组成")
+
+        if "apps" not in self._yaml_config or not isinstance(self._yaml_config["apps"], dict):
+            self._yaml_config["apps"] = {}
+
+        # 整理入库数据结构，清洗字段与默认值
+        target_cfg = dict(app_data)
+        if "key" in target_cfg:
+            target_cfg.pop("key", None)
+
+        # 默认探索规则文件
+        if not target_cfg.get("rules_file"):
+            target_cfg["rules_file"] = f"docs/explore_rules_{clean_key}.md"
+
+        # 自动初始化配套探索规则模板文件
+        rules_path = PROJECT_ROOT / target_cfg["rules_file"]
+        if not rules_path.exists():
+            try:
+                rules_path.parent.mkdir(parents=True, exist_ok=True)
+                rules_content = f"""# {target_cfg.get('name', clean_key)} 矿山大屏业务规则与探索上下文
+
+## 1. 核心定位与技术架构
+- **系统代号**: `{clean_key}`
+- **全称**: {target_cfg.get('name', clean_key)}
+- **3D渲染架构**: {target_cfg.get('engine_type', 'ue5').upper()}
+- **说明**: {target_cfg.get('desc', '矿山数字孪生大屏系统')}
+
+## 2. 核心导航与业务菜单
+- 顶部导航栏包含当前大屏的核心业务模块。
+- 探索时需逐个一级菜单及其下属二级页面进行健康巡检。
+
+## 3. 页面断言与交互禁令
+- 禁止点击“折叠/隐藏”侧边面板；
+- 严禁单方面刷新网页破坏 3D 渲染推流；
+- 检查是否存在白屏、大面积黑色缺失、控制台致命 JS 报错。
+"""
+                rules_path.write_text(rules_content, encoding="utf-8")
+            except Exception as e_rules:
+                print(f"Warning: 自动创建规则文件失败: {e_rules}")
+
+        self._yaml_config["apps"][clean_key] = target_cfg
+
+        if set_as_active:
+            self._yaml_config["active_app"] = clean_key
+
+        self._save_yaml_config()
+        self.reload()
+        return self.get_app_config(clean_key)
+
+    def delete_app(self, app_key: str) -> bool:
+        """删除指定矿山应用配置，如果删除了当前激活应用则自动回退到第一个可用应用"""
+        clean_key = str(app_key or "").strip().lower()
+        apps_dict = self._yaml_config.get("apps", {})
+        if clean_key not in apps_dict:
+            raise KeyError(f"未找到项目 '{clean_key}'")
+
+        if len(apps_dict) <= 1:
+            raise ValueError("系统至少需要保留一个生效矿山应用，禁止清空所有项目！")
+
+        del self._yaml_config["apps"][clean_key]
+
+        # 若当前激活应用被删，自动重定向至剩余的首个应用
+        if self._yaml_config.get("active_app") == clean_key:
+            remaining_keys = list(self._yaml_config["apps"].keys())
+            self._yaml_config["active_app"] = remaining_keys[0]
+
+        self._save_yaml_config()
+        self.reload()
+        return True
+
+    def set_active_app(self, app_key: str) -> bool:
+        """设置全局默认激活矿山应用代号"""
+        clean_key = str(app_key or "").strip().lower()
+        apps_dict = self._yaml_config.get("apps", {})
+        if clean_key not in apps_dict:
+            raise KeyError(f"项目 '{clean_key}' 不存在，无法设为默认激活项目")
+
+        self._yaml_config["active_app"] = clean_key
+        self._save_yaml_config()
+        self.reload()
+        return True
 
 
 settings = Settings()

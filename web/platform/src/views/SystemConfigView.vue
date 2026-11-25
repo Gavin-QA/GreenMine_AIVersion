@@ -156,14 +156,32 @@
     <template v-if="settingsSubTab === 'overview'">
     <!-- 二、多应用项目配置 (config.yaml / 内置字典) -->
     <section class="cfg-card">
-      <div class="cfg-card-header">
+      <div class="cfg-card-header" style="align-items: center; flex-wrap: wrap;">
         <div>
-          <h3 class="cfg-card-title">🖥️ 多应用与环境基线配置 (config.yaml + 内置字典)</h3>
+          <h3 class="cfg-card-title">🖥️ 多应用与环境基线配置 (config.yaml)</h3>
           <p class="cfg-card-desc">
-            当前默认激活应用：<code>{{ cfg?.active_app || '-' }}</code>
+            系统支持多矿山应用动态切换与多引擎隔离，当前默认激活应用：<code style="color: #00e676; font-weight: 700;">{{ cfg?.active_app || '-' }}</code>
           </p>
         </div>
-        <span class="badge-chip">共 {{ cfg?.apps?.length || 0 }} 个应用</span>
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <span style="font-size: 12px; color: var(--text-muted);">🎯 默认激活:</span>
+            <select
+              :value="cfg?.active_app"
+              @change="switchGlobalActiveApp($event.target.value)"
+              class="cfg-select"
+              style="padding: 4px 8px; font-size: 12px; font-weight: 600; min-width: 130px;"
+            >
+              <option v-for="a in (cfg?.apps || [])" :key="a.key" :value="a.key">
+                {{ a.name }} ({{ a.key }})
+              </option>
+            </select>
+          </div>
+          <button class="btn btn-primary" style="padding: 5px 12px; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;" @click="openCreateAppModal">
+            <span>➕</span> 新增项目
+          </button>
+          <span class="badge-chip">共 {{ cfg?.apps?.length || 0 }} 个应用</span>
+        </div>
       </div>
 
       <div class="apps-grid">
@@ -173,11 +191,25 @@
               <span class="app-name">{{ app.name }}</span>
               <code class="app-key">{{ app.key }}</code>
             </div>
-            <div style="display: flex; gap: 6px;">
+            <div style="display: flex; align-items: center; gap: 6px;">
               <span v-if="app.is_active" class="tag tag-active">当前激活</span>
-              <span class="tag" :class="app.in_yaml ? 'tag-yaml' : 'tag-builtin'">
-                {{ app.in_yaml ? 'config.yaml' : '仅内置字典' }}
-              </span>
+              <button
+                class="btn-icon"
+                style="padding: 2px 8px; font-size: 11px; background: rgba(34, 199, 216, 0.12); color: #22c7d8; border: 1px solid rgba(34, 199, 216, 0.3); border-radius: 4px; cursor: pointer;"
+                @click="openEditAppModal(app)"
+                title="编辑此项目配置"
+              >
+                ✏️ 编辑
+              </button>
+              <button
+                v-if="(cfg?.apps || []).length > 1"
+                class="btn-icon"
+                style="padding: 2px 8px; font-size: 11px; background: rgba(255, 82, 82, 0.12); color: #ff5252; border: 1px solid rgba(255, 82, 82, 0.3); border-radius: 4px; cursor: pointer;"
+                @click="deleteAppConfig(app.key, app.name)"
+                title="从 config.yaml 移除此项目"
+              >
+                🗑️ 删除
+              </button>
             </div>
           </div>
           <div v-if="app.desc" class="app-desc">{{ app.desc }}</div>
@@ -306,6 +338,247 @@
       </div>
     </section>
     </template>
+
+    <!-- ==================== 模态弹窗：新增 / 编辑矿山大屏项目 ==================== -->
+    <div v-if="appModalVisible" class="modal-mask" @click.self="closeAppModal">
+      <div class="modal-dialog" style="max-width: 860px; max-height: 90vh; display: flex; flex-direction: column;">
+        <div class="modal-header" style="border-bottom: 1px solid var(--border-color); padding: 14px 20px; display: flex; justify-content: space-between; align-items: center;">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 18px;">{{ appModalMode === 'create' ? '➕' : '✏️' }}</span>
+            <h3 class="modal-title" style="margin: 0; font-size: 16px; font-weight: 700; color: var(--text-main);">
+              {{ appModalMode === 'create' ? '新增矿山大屏应用项目' : `编辑项目配置 - ${appForm.name || appForm.key}` }}
+            </h3>
+          </div>
+          <button class="modal-close-btn" @click="closeAppModal" style="background: none; border: none; font-size: 18px; color: var(--text-muted); cursor: pointer;">✕</button>
+        </div>
+
+        <div class="modal-body" style="overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 18px;">
+          <!-- 分区 1: 基础身份与路径 -->
+          <div class="form-section">
+            <div class="form-section-title">📌 基础身份与启动路径</div>
+            <div class="form-row-2">
+              <div class="form-group">
+                <label class="form-label required">应用唯一代号 (key)</label>
+                <input
+                  v-model="appForm.key"
+                  type="text"
+                  class="form-control"
+                  placeholder="例如: honglin, yulinxi"
+                  :disabled="appModalMode === 'edit'"
+                />
+                <span class="form-hint">小写字母、数字或连字符，作为系统内部目录与配置标识</span>
+              </div>
+              <div class="form-group">
+                <label class="form-label required">应用中文全称</label>
+                <input
+                  v-model="appForm.name"
+                  type="text"
+                  class="form-control"
+                  placeholder="例如: 宏磷矿山 (Honglin)"
+                />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label class="form-label">中文简称</label>
+                <input
+                  v-model="appForm.short_name"
+                  type="text"
+                  class="form-control"
+                  placeholder="例如: 宏磷 (用于紧凑大盘展示)"
+                />
+              </div>
+              <div class="form-group">
+                <label class="form-label">业务与项目说明</label>
+                <input
+                  v-model="appForm.desc"
+                  type="text"
+                  class="form-control"
+                  placeholder="例如: 宏磷数字孪生大屏系统 (Three.js/Cesium 纯前端 3D)"
+                />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label required">客户端启动器绝对路径 (exe_path)</label>
+              <div style="display: flex; gap: 8px;">
+                <input
+                  v-model="appForm.exe_path"
+                  type="text"
+                  class="form-control mono"
+                  style="flex: 1;"
+                  placeholder="例如: D:\LargeScreen\honglin\se-launcher.exe"
+                />
+                <button
+                  type="button"
+                  class="btn btn-secondary"
+                  style="white-space: nowrap; padding: 0 14px; font-size: 12px;"
+                  @click="testAppExePath"
+                  :disabled="isTestingPath"
+                >
+                  {{ isTestingPath ? '⏳ 检测中...' : '🔍 实测路径' }}
+                </button>
+              </div>
+              <div v-if="pathTestResult" style="margin-top: 6px; font-size: 12px; font-weight: 600;" :style="{ color: pathTestResult.valid ? '#00e676' : '#ff5252' }">
+                {{ pathTestResult.valid ? '✅ ' : '❌ ' }}{{ pathTestResult.message }}
+              </div>
+            </div>
+          </div>
+
+          <!-- 分区 2: 3D 渲染架构与探针 -->
+          <div class="form-section">
+            <div class="form-section-title">🎮 3D 渲染架构与交互探针</div>
+            <div class="form-row-2">
+              <div class="form-group">
+                <label class="form-label required">3D 渲染架构 (engine_type)</label>
+                <select v-model="appForm.engine_type" class="form-control">
+                  <option value="ue5">伴生 UE5 像素流 (伴随三维虚幻引擎独立进程)</option>
+                  <option value="webgl">纯前端 WebGL (Three.js / Cesium / Canvas，无伴生 UE 进程)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">CDP 调试端口 (debug_port)</label>
+                <input
+                  v-model.number="appForm.debug_port"
+                  type="number"
+                  class="form-control"
+                  placeholder="9223"
+                />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group" v-if="appForm.engine_type === 'ue5'">
+                <label class="form-label">伴生 UE 进程镜像名 (ue_process_name)</label>
+                <input
+                  v-model="appForm.ue_process_name"
+                  type="text"
+                  class="form-control mono"
+                  placeholder="例如: zhaiwan.exe 或 liwutong.exe"
+                />
+                <span class="form-hint">Windows 任务管理器中实际运行的渲染进程名</span>
+              </div>
+              <div class="form-group" v-else>
+                <label class="form-label">伴生进程说明</label>
+                <input
+                  type="text"
+                  class="form-control"
+                  value="纯前端 WebGL 架构，无需伴生进程"
+                  disabled
+                  style="opacity: 0.6;"
+                />
+              </div>
+              <div class="form-group">
+                <label class="form-label required">3D 轨道漫游旋转默认按键</label>
+                <select v-model="appForm.orbit_mouse_button" class="form-control">
+                  <option value="right">鼠标右键 (UE5 像素流推荐)</option>
+                  <option value="left">鼠标左键 (Three.js OrbitControls 推荐)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- 分区 3: 视口参数与就绪探针 -->
+          <div class="form-section">
+            <div class="form-section-title">🖥️ 就绪目标与视口尺寸</div>
+            <div class="form-row-2">
+              <div class="form-group">
+                <label class="form-label">期望主页面 URL 关键字</label>
+                <input
+                  v-model="appForm.expected_page_url"
+                  type="text"
+                  class="form-control mono"
+                  placeholder="main.html"
+                />
+              </div>
+              <div class="form-group">
+                <label class="form-label">期望页面标题关键字</label>
+                <input
+                  v-model="appForm.expected_page_title"
+                  type="text"
+                  class="form-control"
+                  placeholder="主界面"
+                />
+              </div>
+            </div>
+
+            <div class="form-row-3">
+              <div class="form-group">
+                <label class="form-label">视口宽 (Width)</label>
+                <input v-model.number="appForm.viewport.width" type="number" class="form-control" placeholder="2560" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">视口高 (Height)</label>
+                <input v-model.number="appForm.viewport.height" type="number" class="form-control" placeholder="1440" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">设备像素比 (DPR)</label>
+                <input v-model.number="appForm.viewport.device_pixel_ratio" type="number" step="0.1" class="form-control" placeholder="1.5" />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label class="form-label">启动最大超时 (秒)</label>
+                <input v-model.number="appForm.startup_timeout" type="number" class="form-control" placeholder="40.0" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">就绪后稳定缓冲等待 (秒)</label>
+                <input v-model.number="appForm.start_delay" type="number" class="form-control" placeholder="15.0" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">代理白名单 (no_proxy)</label>
+              <input v-model="appForm.no_proxy" type="text" class="form-control mono" placeholder="127.0.0.1,localhost,::1" />
+            </div>
+          </div>
+
+          <!-- 分区 4: 禅道协同与环境门禁 -->
+          <div class="form-section">
+            <div class="form-section-title">🐞 禅道缺陷协同与环境基线</div>
+            <div class="form-row-3">
+              <div class="form-group">
+                <label class="form-label">禅道产品 ID</label>
+                <input v-model.number="appForm.zentao_product_id" type="number" class="form-control" placeholder="11" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">禅道项目 ID</label>
+                <input v-model.number="appForm.zentao_project_id" type="number" class="form-control" placeholder="0" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">禅道执行/迭代 ID</label>
+                <input v-model.number="appForm.zentao_execution_id" type="number" class="form-control" placeholder="0" />
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="form-group">
+                <label class="form-label">生产环境后端基地址 (prod)</label>
+                <input v-model="appForm.env_check_prod_url" type="text" class="form-control mono" placeholder="http://221.234.48.197:8808" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">测试环境后端基地址 (test)</label>
+                <input v-model="appForm.env_check_test_url" type="text" class="form-control mono" placeholder="http://121.43.58.203:8783" />
+              </div>
+            </div>
+
+            <label class="ctrl-checkbox" style="margin-top: 4px; display: flex; align-items: center; gap: 8px;">
+              <input type="checkbox" v-model="appForm.set_active" />
+              <span style="font-weight: 600; color: #00e676;">保存后立即设为当前全局激活项目 (active_app)</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-footer" style="border-top: 1px solid var(--border-color); padding: 12px 20px; display: flex; justify-content: flex-end; gap: 10px;">
+          <button class="btn btn-secondary" @click="closeAppModal" :disabled="isSavingApp">取消</button>
+          <button class="btn btn-primary" @click="saveAppConfig" :disabled="isSavingApp" style="background: linear-gradient(135deg, #22c7d8, #0088ff); border: none;">
+            {{ isSavingApp ? '⏳ 保存持久化中...' : '💾 保存并生效配置' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -754,5 +1027,106 @@ export default {
   white-space: pre-wrap;
   line-height: 1.5;
   font-family: inherit;
+}
+
+/* ==================== 项目配置模态弹窗样式 ==================== */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-dialog {
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+  width: 100%;
+}
+
+.form-section {
+  background: #131d33;
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+  padding: 14px 16px;
+}
+
+.form-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #38bdf8;
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(56, 189, 248, 0.15);
+  padding-bottom: 6px;
+}
+
+.form-row-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.form-row-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.form-label {
+  font-size: 12px;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.form-label.required::after {
+  content: ' *';
+  color: #ff5252;
+}
+
+.form-hint {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.form-control {
+  background: #090e1a;
+  border: 1px solid #334155;
+  color: #f1f5f9;
+  border-radius: 4px;
+  padding: 6px 10px;
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.form-control:focus {
+  border-color: #22c7d8;
+  box-shadow: 0 0 0 2px rgba(34, 199, 216, 0.2);
+}
+
+.btn-icon {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-icon:hover {
+  filter: brightness(1.2);
+  transform: translateY(-1px);
 }
 </style>

@@ -3300,6 +3300,271 @@ export function usePlatformStore() {
       }
     }
 
+    // =========================================================================
+    // 矿山项目配置管理 (可视化新增、编辑、删除与切换激活应用)
+    // =========================================================================
+
+    const appModalVisible = ref(false);
+    const appModalMode = ref('create'); // 'create' | 'edit'
+    const isSavingApp = ref(false);
+    const isTestingPath = ref(false);
+    const pathTestResult = ref(null);
+
+    const appForm = reactive({
+      key: '',
+      name: '',
+      short_name: '',
+      desc: '',
+      exe_path: '',
+      debug_port: 9223,
+      engine_type: 'ue5',
+      ue_process_name: '',
+      orbit_mouse_button: 'right',
+      expected_page_url: 'main.html',
+      expected_page_title: '主界面',
+      startup_timeout: 40.0,
+      start_delay: 15.0,
+      no_proxy: '127.0.0.1,localhost,::1',
+      viewport: {
+        width: 2560,
+        height: 1440,
+        device_pixel_ratio: 1.5
+      },
+      zentao_product_id: 11,
+      zentao_project_id: 0,
+      zentao_execution_id: 0,
+      env_check_enabled: true,
+      env_check_expected: 'prod',
+      env_check_prod_url: '',
+      env_check_test_url: '',
+      set_active: false
+    });
+
+    function resetAppForm() {
+      Object.assign(appForm, {
+        key: '',
+        name: '',
+        short_name: '',
+        desc: '',
+        exe_path: '',
+        debug_port: 9223,
+        engine_type: 'ue5',
+        ue_process_name: '',
+        orbit_mouse_button: 'right',
+        expected_page_url: 'main.html',
+        expected_page_title: '主界面',
+        startup_timeout: 40.0,
+        start_delay: 15.0,
+        no_proxy: '127.0.0.1,localhost,::1',
+        viewport: { width: 2560, height: 1440, device_pixel_ratio: 1.5 },
+        zentao_product_id: 11,
+        zentao_project_id: 0,
+        zentao_execution_id: 0,
+        env_check_enabled: true,
+        env_check_expected: 'prod',
+        env_check_prod_url: '',
+        env_check_test_url: '',
+        set_active: false
+      });
+      pathTestResult.value = null;
+    }
+
+    function openCreateAppModal() {
+      resetAppForm();
+      appModalMode.value = 'create';
+      appModalVisible.value = true;
+    }
+
+    function openEditAppModal(app) {
+      if (!app) return;
+      resetAppForm();
+      appModalMode.value = 'edit';
+      const envCheck = app.env_check || {};
+      const envs = envCheck.environments || {};
+
+      Object.assign(appForm, {
+        key: app.key || '',
+        name: app.name || '',
+        short_name: app.short_name || '',
+        desc: app.desc || '',
+        exe_path: app.exe_path || '',
+        debug_port: app.debug_port || 9223,
+        engine_type: app.engine_type || 'ue5',
+        ue_process_name: app.ue_process_name || '',
+        orbit_mouse_button: app.orbit_mouse_button || (app.engine_type === 'webgl' ? 'left' : 'right'),
+        expected_page_url: app.expected_page_url || 'main.html',
+        expected_page_title: app.expected_page_title || '主界面',
+        startup_timeout: app.startup_timeout !== undefined ? app.startup_timeout : 40.0,
+        start_delay: app.start_delay !== undefined ? app.start_delay : 15.0,
+        no_proxy: app.no_proxy || '127.0.0.1,localhost,::1',
+        viewport: {
+          width: app.viewport?.width || 2560,
+          height: app.viewport?.height || 1440,
+          device_pixel_ratio: app.viewport?.device_pixel_ratio || 1.5
+        },
+        zentao_product_id: app.zentao_product_id ?? 11,
+        zentao_project_id: app.zentao_project_id ?? 0,
+        zentao_execution_id: app.zentao_execution_id ?? 0,
+        env_check_enabled: envCheck.enabled !== undefined ? envCheck.enabled : true,
+        env_check_expected: envCheck.expected_env || 'prod',
+        env_check_prod_url: envs.prod || '',
+        env_check_test_url: envs.test || '',
+        set_active: app.is_active || false
+      });
+      appModalVisible.value = true;
+    }
+
+    function closeAppModal() {
+      appModalVisible.value = false;
+      pathTestResult.value = null;
+    }
+
+    async function testAppExePath() {
+      if (!appForm.exe_path) {
+        pathTestResult.value = { valid: false, message: '请先填写启动器绝对路径' };
+        return;
+      }
+      isTestingPath.value = true;
+      pathTestResult.value = null;
+      try {
+        const res = await fetch(`${apiBase}/api/system/apps/test-path`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ exe_path: appForm.exe_path })
+        });
+        pathTestResult.value = await res.json();
+      } catch (e) {
+        pathTestResult.value = { valid: false, message: '路径探测通信异常: ' + String(e) };
+      } finally {
+        isTestingPath.value = false;
+      }
+    }
+
+    async function saveAppConfig() {
+      if (isSavingApp.value) return;
+      const cleanKey = String(appForm.key || '').trim().toLowerCase();
+      if (!cleanKey) {
+        showToast('校验失败', '请输入应用代号（英文标识，如 honglin）', 'error');
+        return;
+      }
+      if (!/^[a-z0-9_-]+$/.test(cleanKey)) {
+        showToast('格式错误', '应用代号仅支持小写英文字母、数字、下划线或连字符', 'error');
+        return;
+      }
+      if (!appForm.name) {
+        showToast('校验失败', '请输入应用中文全称', 'error');
+        return;
+      }
+
+      isSavingApp.value = true;
+      try {
+        const payload = {
+          key: cleanKey,
+          name: appForm.name.trim(),
+          short_name: (appForm.short_name || appForm.name).trim(),
+          desc: (appForm.desc || '').trim(),
+          exe_path: (appForm.exe_path || '').trim(),
+          debug_port: Number(appForm.debug_port) || 9223,
+          engine_type: appForm.engine_type || 'ue5',
+          ue_process_name: appForm.engine_type === 'webgl' ? '' : (appForm.ue_process_name || '').trim(),
+          orbit_mouse_button: appForm.orbit_mouse_button || (appForm.engine_type === 'webgl' ? 'left' : 'right'),
+          expected_page_url: (appForm.expected_page_url || 'main.html').trim(),
+          expected_page_title: (appForm.expected_page_title || '主界面').trim(),
+          startup_timeout: Number(appForm.startup_timeout) || 40.0,
+          start_delay: Number(appForm.start_delay) || 15.0,
+          no_proxy: (appForm.no_proxy || '').trim(),
+          viewport: {
+            width: Number(appForm.viewport.width) || 2560,
+            height: Number(appForm.viewport.height) || 1440,
+            device_pixel_ratio: Number(appForm.viewport.device_pixel_ratio) || 1.5
+          },
+          zentao_product_id: Number(appForm.zentao_product_id) || 0,
+          zentao_project_id: Number(appForm.zentao_project_id) || 0,
+          zentao_execution_id: Number(appForm.zentao_execution_id) || 0,
+          env_check: {
+            enabled: Boolean(appForm.env_check_enabled),
+            expected_env: appForm.env_check_expected || 'prod',
+            strict: true,
+            environments: {
+              prod: (appForm.env_check_prod_url || '').trim(),
+              test: (appForm.env_check_test_url || '').trim()
+            }
+          },
+          set_active: Boolean(appForm.set_active)
+        };
+
+        const isCreate = appModalMode.value === 'create';
+        const url = isCreate ? `${apiBase}/api/system/apps` : `${apiBase}/api/system/apps/${cleanKey}`;
+        const method = isCreate ? 'POST' : 'PUT';
+
+        const res = await fetch(url, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const result = await res.json();
+        if (!res.ok) {
+          throw new Error(result.detail || '保存失败');
+        }
+
+        showToast('保存成功', result.message || '项目配置已生效并持久化至 config.yaml', 'success');
+        closeAppModal();
+        await fetchSystemConfigOverview();
+        await fetchOptions();
+      } catch (err) {
+        showToast('保存失败', String(err.message || err), 'error');
+      } finally {
+        isSavingApp.value = false;
+      }
+    }
+
+    async function deleteAppConfig(appKey, appName) {
+      if (!appKey) return;
+      const ok = await showConfirm({
+        title: '确认删除项目配置？',
+        message: `确定要从系统配置文件 (config.yaml) 中移除项目「${appName || appKey}」吗？\n删除后不可恢复（已生成的测试报告与历史资产仍保留在磁盘）。`,
+        confirmText: '确定删除',
+        cancelText: '取消',
+        confirmType: 'danger'
+      });
+      if (!ok) return;
+
+      try {
+        const res = await fetch(`${apiBase}/api/system/apps/${encodeURIComponent(appKey)}`, {
+          method: 'DELETE'
+        });
+        const result = await res.json();
+        if (!res.ok) {
+          throw new Error(result.detail || '删除失败');
+        }
+        showToast('删除成功', result.message || '项目配置已移除', 'success');
+        await fetchSystemConfigOverview();
+        await fetchOptions();
+      } catch (err) {
+        showToast('删除失败', String(err.message || err), 'error');
+      }
+    }
+
+    async function switchGlobalActiveApp(appKey) {
+      if (!appKey) return;
+      try {
+        const res = await fetch(`${apiBase}/api/system/active-app`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ active_app: appKey })
+        });
+        const result = await res.json();
+        if (!res.ok) {
+          throw new Error(result.detail || '切换失败');
+        }
+        showToast('切换成功', result.message || `已将 ${appKey} 设为当前激活项目`, 'success');
+        await fetchSystemConfigOverview();
+        await fetchOptions();
+      } catch (err) {
+        showToast('切换失败', String(err.message || err), 'error');
+      }
+    }
+
     async function fetchStorageSummary() {
       try {
         const res = await fetch(`${apiBase}/api/system/storage`);
@@ -3450,6 +3715,10 @@ export function usePlatformStore() {
                 fetchTasks();
                 fetchTaskQueue();
               }
+            } else if (msg.type === 'apps_config_updated' || msg.event === 'apps_config_updated') {
+              console.log('[Live-Update] ⚡ 监听到矿山应用配置变动，即时全栈热重载...', msg);
+              fetchSystemConfigOverview();
+              fetchOptions();
             } else if (msg.event === 'data_refresh') {
               if (currentTab.value === 'bugs') fetchBugs();
               if (currentTab.value === 'tasks') {
@@ -3991,7 +4260,22 @@ export function usePlatformStore() {
       formatTaskStatus,
       formatTaskMode,
       formatWeekdays,
-      setCurrentExecutionTime
+      setCurrentExecutionTime,
+
+      // 矿山项目配置管理
+      appModalVisible,
+      appModalMode,
+      isSavingApp,
+      isTestingPath,
+      pathTestResult,
+      appForm,
+      openCreateAppModal,
+      openEditAppModal,
+      closeAppModal,
+      testAppExePath,
+      saveAppConfig,
+      deleteAppConfig,
+      switchGlobalActiveApp
 
     };
 
