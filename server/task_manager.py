@@ -156,6 +156,9 @@ class TaskManager:
             if task.app_name:
                 env["ACTIVE_APP"] = task.app_name
                 env["VISION_ACTIVE_APP"] = task.app_name
+            env["VISION_TRIGGER_TYPE"] = getattr(task, "trigger_type", None) or "manual"
+            if getattr(task, "name", None):
+                env["VISION_TASK_NAME"] = task.name
 
             process = subprocess.Popen(
                 cmd,
@@ -497,8 +500,17 @@ class TaskManager:
         拉起新项目前，彻底关闭同机可能残留的旧 Launcher 进程树及伴生 UE 进程，释放 9223 CDP 端口与显存。
         """
         logger.info(f"🧹 [QueueExecutor] 正在执行前置环境深度清洗 (目标应用: {app_name})...")
-        launcher_names = ["se-launcher-zhaiwan.exe", "se-launcher-tianrui.exe", "se-launcher-liwutong.exe", "se-launcher.exe"]
-        ue_names = ["zhaiwan.exe", "tianrui.exe", "liwutong.exe"]
+        from config.settings import settings
+        launcher_names = (
+            settings.get_all_launcher_exes()
+            if hasattr(settings, "get_all_launcher_exes")
+            else ["se-launcher-zhaiwan.exe", "se-launcher-tianrui.exe", "se-launcher-liwutong.exe", "se-launcher-honglin.exe", "se-launcher-yulinxi.exe", "se-launcher.exe"]
+        )
+        ue_names = (
+            settings.get_all_ue_process_names()
+            if hasattr(settings, "get_all_ue_process_names")
+            else ["zhaiwan.exe", "tianrui.exe", "liwutong.exe"]
+        )
 
         # 1. 递归树形销毁所有矿山启动器与 UE 进程
         for name in launcher_names + ue_names:

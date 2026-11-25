@@ -45,9 +45,7 @@ logger = logging.getLogger("zentao_sync")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
 APP_NAME_MAP = {
-    "zhaiwan": "寨湾矿山",
-    "liwutong": "里伍铜矿山",
-    "tianrui": "四川天瑞",
+    **(settings.get_app_name_map() if hasattr(settings, "get_app_name_map") else {}),
     "default": "寨湾矿山"
 }
 
@@ -396,6 +394,10 @@ def resolve_bug_app_key(
             return "tianrui"
         if any(w in text_corp for w in ("liwutong", "里伍", "里伍铜")):
             return "liwutong"
+        if any(w in text_corp for w in ("honglin", "宏磷")):
+            return "honglin"
+        if any(w in text_corp for w in ("yulinxi", "鱼林溪")):
+            return "yulinxi"
 
     # 6. 最终回退
     return getattr(settings, "active_app", "zhaiwan") or "zhaiwan"

@@ -463,7 +463,9 @@ export function usePlatformStore() {
     const liveAppsStatus = ref([
       { app_name: 'tianrui', title: '四川天瑞', online: false, ue_pid: null, ue_commit_mb: 0, ue_memory_mb: 0 },
       { app_name: 'zhaiwan', title: '寨湾矿山', online: false, ue_pid: null, ue_commit_mb: 0, ue_memory_mb: 0 },
-      { app_name: 'liwutong', title: '里伍铜矿山', online: false, ue_pid: null, ue_commit_mb: 0, ue_memory_mb: 0 }
+      { app_name: 'liwutong', title: '里伍铜矿山', online: false, ue_pid: null, ue_commit_mb: 0, ue_memory_mb: 0 },
+      { app_name: 'honglin', title: '宏磷矿山', online: false, ue_pid: null, ue_commit_mb: 0, ue_memory_mb: 0 },
+      { app_name: 'yulinxi', title: '鱼林溪矿山', online: false, ue_pid: null, ue_commit_mb: 0, ue_memory_mb: 0 }
     ]);
 
     // 任务与产物库内二级菜单状态 ('runs' | 'queue' | 'cases')
@@ -841,13 +843,16 @@ export function usePlatformStore() {
     }
 
     function getAppShortName(appKey) {
+      const found = (options.apps || []).find(a => a.key === appKey);
+      if (found && found.short_name) return found.short_name;
       const shortMap = {
         zhaiwan: '寨湾',
         liwutong: '里伍铜',
-        tianrui: '天瑞'
+        tianrui: '天瑞',
+        honglin: '宏磷',
+        yulinxi: '鱼林溪'
       };
       if (shortMap[appKey]) return shortMap[appKey];
-      const found = (options.apps || []).find(a => a.key === appKey);
       if (found && found.name) {
         return found.name.replace(/矿山.*$/, '').replace(/\(.*?\)/, '').trim() || found.name;
       }

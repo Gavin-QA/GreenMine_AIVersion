@@ -1,19 +1,24 @@
 # ==============================================================================
 # 被测应用环境配置 (Multi-App Configuration)
-# 支持方式 1: 直接修改 active_app 为 "zhaiwan" 或 "liwutong" (极简无感秒切)
-# 支持方式 2: 使用下方的 apps 列表，或者注释/解开注释对应的配置块
+# 支持方式 1: 直接修改 active_app 为目标应用代号 (如 "zhaiwan" / "liwutong" / "tianrui" / "honglin" / "yulinxi")
+# 支持方式 2: 使用下方的 apps 列表，或者通过环境变量 ACTIVE_APP 动态覆盖
 # ==============================================================================
-active_app: "zhaiwan"   # 当前激活测试的目标软件: "zhaiwan" (寨湾) 或 "liwutong" (里伍铜)
+active_app: "zhaiwan"   # 当前激活测试的目标软件
 
 apps:
   # ----------------------------------------------------------------------------
   # 方案一：寨湾矿山大屏项目 (Zhaiwan)
   # ----------------------------------------------------------------------------
   zhaiwan:
+    name: "寨湾矿山 (Zhaiwan)"
+    short_name: "寨湾"
+    desc: "包含中央 UE5 像素流三维矿山与两侧 2D 业务看板"
     exe_path: "D:\\LargeScreen\\zhaiwan2\\project\\se-launcher-zhaiwan\\se-launcher-zhaiwan.exe"
     rules_file: "docs/explore_rules_zhaiwan.md"  # 👈 寨湾矿山大屏专属探索规矩与菜单基准
     debug_port: 9223
+    engine_type: "ue5"                   # 3D 渲染架构: "ue5" (伴生 UE 像素流) 或 "webgl" (纯前端 Three.js / Cesium)
     ue_process_name: "zhaiwan.exe"       # 伴生 UE 进程镜像名 (若不设或为空则不检测)
+    orbit_mouse_button: "right"          # 3D 轨道旋转默认鼠标键 (UE5 为 right，Three.js 为 left)
     expected_page_url: "main.html"       # 目标大屏主页面 URL 关键字
     expected_page_title: "主界面"         # 目标大屏主页面标题关键字
     startup_timeout: 40.0                # UE 启动与页面跳转最大容忍时间(秒)
@@ -41,10 +46,15 @@ apps:
   # 方案二：里伍铜矿山大屏项目 (Liwutong)
   # ----------------------------------------------------------------------------
   liwutong:
+    name: "里伍铜矿山 (Liwutong)"
+    short_name: "里伍铜"
+    desc: "数字孪生采矿与智能选矿平台"
     exe_path: "D:\\LargeScreen\\liwutong\\se-launcher-liwutong\\se-launcher-liwutong.exe"
     rules_file: "docs/explore_rules_liwutong.md" # 👈 里伍铜矿山大屏专属探索规矩与菜单基准
     debug_port: 9223
+    engine_type: "ue5"
     ue_process_name: "liwutong.exe"      # 伴生 UE 进程镜像名
+    orbit_mouse_button: "right"
     expected_page_url: "main.html"       # 目标大屏主页面 URL 关键字 (端口 9529)
     expected_page_title: "主界面"         # 目标大屏主页面标题关键字
     startup_timeout: 40.0                # UE 启动与页面跳转最大容忍时间(秒)
@@ -70,10 +80,15 @@ apps:
   # 方案三：四川天瑞大屏项目 (Tianrui)
   # ----------------------------------------------------------------------------
   tianrui:
+    name: "四川天瑞矿山 (Tianrui)"
+    short_name: "天瑞"
+    desc: "四川天瑞大屏数字孪生系统"
     exe_path: "D:\\LargeScreen\\tianrui\\se-launcher-tianrui\\se-launcher-tianrui.exe"
     rules_file: "docs/explore_rules_tianrui.md"  # 👈 天瑞矿山大屏专属探索规矩与菜单基准
     debug_port: 9223
+    engine_type: "ue5"
     ue_process_name: "tianrui.exe"       # 伴生 UE 进程镜像名 (若不设或为空则不检测)
+    orbit_mouse_button: "right"
     expected_page_url: "main.html"       # 目标大屏主页面 URL 关键字
     expected_page_title: "主界面"         # 目标大屏主页面标题关键字
     startup_timeout: 40.0                # UE 启动与页面跳转最大容忍时间(秒)
@@ -95,6 +110,71 @@ apps:
       # expected_frontend: ""  # 可选: 校验前端包目录是否包含指定关键字 (例如 "dist(9-21)")
       environments:
         prod: "http://218.89.4.39:9808"
+
+  # ----------------------------------------------------------------------------
+  # 方案四：宏磷矿山大屏项目 (Honglin - MineScope 纯前端 3D)
+  # ----------------------------------------------------------------------------
+  honglin:
+    name: "宏磷矿山 (Honglin)"
+    short_name: "宏磷"
+    desc: "宏磷数字孪生大屏系统（MineScope Three.js / Cesium 纯前端 3D）"
+    exe_path: "D:\\LargeScreen\\honglin\\se-launcher-honglin\\se-launcher-honglin.exe"
+    rules_file: "docs/explore_rules_honglin.md"  # 👈 宏磷矿山大屏专属探索规矩与菜单基准
+    debug_port: 9223
+    engine_type: "webgl"                 # 纯前端 Three.js / Cesium WebGL 渲染，无伴生 UE 进程
+    ue_process_name: ""
+    orbit_mouse_button: "left"           # Three.js OrbitControls 默认左键旋转
+    expected_page_url: "main.html"
+    expected_page_title: "主界面"
+    startup_timeout: 40.0
+    start_delay: 15.0
+    no_proxy: "127.0.0.1,localhost,10.126.126.6,120.26.2.164,::1"
+    viewport:
+      width: 2560
+      height: 1440
+      device_pixel_ratio: 1.5
+    zentao_product_id: 11
+    zentao_project_id: 0
+    zentao_execution_id: 0
+    env_check:
+      enabled: true
+      expected_env: "prod"
+      strict: true
+      environments:
+        prod: "http://10.126.126.6:8808"
+        test: "http://120.26.2.164:7402"
+
+  # ----------------------------------------------------------------------------
+  # 方案五：鱼林溪矿山大屏项目 (Yulinxi - MineScope 纯前端 3D)
+  # ----------------------------------------------------------------------------
+  yulinxi:
+    name: "鱼林溪矿山 (Yulinxi)"
+    short_name: "鱼林溪"
+    desc: "鱼林溪数字孪生大屏系统（MineScope Three.js / Cesium 纯前端 3D）"
+    exe_path: "D:\\LargeScreen\\yulinxi\\se-launcher-yulinxi\\se-launcher-yulinxi.exe"
+    rules_file: "docs/explore_rules_yulinxi.md"  # 👈 鱼林溪矿山大屏专属探索规矩与菜单基准
+    debug_port: 9223
+    engine_type: "webgl"                 # 纯前端 Three.js / Cesium WebGL 渲染，无伴生 UE 进程
+    ue_process_name: ""
+    orbit_mouse_button: "left"           # Three.js OrbitControls 默认左键旋转
+    expected_page_url: "main.html"
+    expected_page_title: "主界面"
+    startup_timeout: 40.0
+    start_delay: 15.0
+    no_proxy: "127.0.0.1,localhost,yulinxi.silicelement.com,::1"
+    viewport:
+      width: 2560
+      height: 1440
+      device_pixel_ratio: 1.5
+    zentao_product_id: 11
+    zentao_project_id: 0
+    zentao_execution_id: 0
+    env_check:
+      enabled: true
+      expected_env: "prod"
+      strict: true
+      environments:
+        prod: "https://yulinxi.silicelement.com"
 
 explorer:
   max_planner_failures: 8    # Planner 连续规划失败安全熔断上限 (防止死锁)

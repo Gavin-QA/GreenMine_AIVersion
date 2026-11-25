@@ -104,6 +104,11 @@ def _mask_secret(value: str) -> str:
 
 
 def _builtin_apps_catalog():
+    from config.settings import settings
+    if hasattr(settings, "get_app_catalog"):
+        catalog = settings.get_app_catalog()
+        if catalog:
+            return catalog
     return [
         {
             "key": "zhaiwan",
@@ -119,6 +124,16 @@ def _builtin_apps_catalog():
             "key": "tianrui",
             "name": "四川天瑞矿山 (Tianrui)",
             "desc": "四川天瑞大屏数字孪生系统",
+        },
+        {
+            "key": "honglin",
+            "name": "宏磷矿山 (Honglin)",
+            "desc": "宏磷数字孪生大屏系统（MineScope Three.js / Cesium 纯前端 3D）",
+        },
+        {
+            "key": "yulinxi",
+            "name": "鱼林溪矿山 (Yulinxi)",
+            "desc": "鱼林溪数字孪生大屏系统（MineScope Three.js / Cesium 纯前端 3D）",
         },
     ]
 
@@ -234,9 +249,11 @@ def get_system_config_overview():
             "in_builtin": k in builtin_map,
             "exe_path": c.get("exe_path", ""),
             "debug_port": c.get("debug_port", 9222),
-            "ue_process_name": c.get("ue_process_name", f"{k}.exe"),
-            "expected_page_url": c.get("expected_page_url", "main.html"),
-            "expected_page_title": c.get("expected_page_title", "主界面"),
+            "engine_type": settings.get_app_engine_type(k) if hasattr(settings, "get_app_engine_type") else c.get("engine_type", "ue5"),
+            "ue_process_name": c.get("ue_process_name") if "ue_process_name" in c else f"{k}.exe",
+            "orbit_mouse_button": c.get("orbit_mouse_button", "left" if (c.get("engine_type") == "webgl" or ("ue_process_name" in c and not c.get("ue_process_name"))) else "right"),
+            "expected_page_url": c.get("expected_page_url") if "expected_page_url" in c else "main.html",
+            "expected_page_title": c.get("expected_page_title") if "expected_page_title" in c else "主界面",
             "startup_timeout": c.get("startup_timeout", 40.0),
             "start_delay": c.get("start_delay", 15.0),
             "no_proxy": c.get("no_proxy", ""),

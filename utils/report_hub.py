@@ -43,10 +43,14 @@ from utils.paths import RUNS_DIR, GLOBAL_BUGS_DIR, get_all_run_folders, find_run
 logger = logging.getLogger("report_hub")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] [%(name)s] %(message)s")
 
-APP_NAME_MAP = {
+from config.settings import settings
+
+APP_NAME_MAP = settings.get_app_name_map() if hasattr(settings, "get_app_name_map") else {
     "zhaiwan": "寨湾矿山",
     "liwutong": "里伍铜矿山",
-    "tianrui": "四川天瑞"
+    "tianrui": "四川天瑞",
+    "honglin": "宏磷矿山",
+    "yulinxi": "鱼林溪矿山",
 }
 
 

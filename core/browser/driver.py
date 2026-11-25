@@ -28,12 +28,13 @@ logging.basicConfig(
 logger = logging.getLogger("core.browser")
 
 
+from .webgl_probe import WebGLProbeMixin
 from .network_monitor import NetworkMonitorMixin
 from .dom_extractor import DomExtractorMixin
 from .screenshot import ScreenshotMixin
 from .chart_probe import ChartProbeMixin
 
-class ElectronDriver(NetworkMonitorMixin, DomExtractorMixin, ScreenshotMixin, ChartProbeMixin):
+class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, ScreenshotMixin, ChartProbeMixin):
     """
     纯视觉驱动框架的底座层封装 (Playwright over CDP)
     
@@ -132,9 +133,13 @@ class ElectronDriver(NetworkMonitorMixin, DomExtractorMixin, ScreenshotMixin, Ch
         self._setup_network_listeners()
 
         # 强制防御性刷新 (Ctrl+R)：
-        # 【UE 像素流安全红线】若伴生 UE 或 Attach 挂载模式，坚决禁止刷新 (包括 Ctrl+R)，避免打断 WebRTC 导致 UE 崩溃断流
-        if settings.ue_process_name or settings.attach_existing:
-            logger.info("🛡️ [UE Protection] 检测到伴生 UE 引擎或 Attach 挂载模式，跳过 Ctrl+R 防御性刷新以守护 WebRTC 像素流稳定。")
+        # 【3D 渲染安全红线】伴生 UE、Attach 挂载或纯前端 WebGL 3D 架构下，禁止刷新避免打断 WebRTC 或重加载海量 3D 资产
+        is_webgl = getattr(settings, "engine_type", "") == "webgl"
+        if settings.ue_process_name or getattr(settings, "attach_existing", False) or is_webgl:
+            if is_webgl and not settings.ue_process_name:
+                logger.info("🛡️ [WebGL Protection] 检测到纯前端 Three.js/WebGL 3D 引擎，跳过 Ctrl+R 防御性刷新以防止 3D 资产重载卡顿。")
+            else:
+                logger.info("🛡️ [UE Protection] 检测到伴生 UE 引擎或 Attach 挂载模式，跳过 Ctrl+R 防御性刷新以守护 WebRTC 像素流稳定。")
         else:
             logger.info("⚡ 正在执行防御性刷新 (Ctrl+R) 以确保完美捕获首屏 API 数据...")
             try:
@@ -506,16 +511,18 @@ class ElectronDriver(NetworkMonitorMixin, DomExtractorMixin, ScreenshotMixin, Ch
         logger.info(f"🔭 执行 3D 数字孪生镜头缩放: {action_name} | 阶数: {steps}")
         self.mouse_wheel(x=x, y=y, delta_y=delta, delay_after=delay_after)
 
-    def rotate_3d(self, center_x: int = None, center_y: int = None, direction: str = "left", distance: int = 250, button: str = "right", delay_after: float = 1.0):
+    def rotate_3d(self, center_x: int = None, center_y: int = None, direction: str = "left", distance: int = 250, button: Optional[str] = None, delay_after: float = 1.0):
         """
         针对三维数字孪生场景执行视点轨道旋转(Orbit / Pitch / Rotate)
         支持 UE5 PixelStreaming / WebGL / Three.js 视角平滑拖拽变换
         :param direction: 旋转方向 ("left" | "right" | "up" | "down")
         :param distance: 拖拽滑动像素跨度
-        :param button: 触发旋转的鼠标按键 ("right" 默认右键 | "left")
+        :param button: 触发旋转的鼠标按键 (默认读取配置 orbit_mouse_button，UE5 为 right，Three.js 为 left)
         """
         if not self.page:
             raise RuntimeError("页面未就绪！")
+
+        button = button or getattr(settings, "orbit_mouse_button", "right")
 
         vp = self.get_viewport_info()
         cx = center_x if center_x is not None else vp.get("width", self.default_width) // 2
@@ -603,11 +610,11 @@ class ElectronDriver(NetworkMonitorMixin, DomExtractorMixin, ScreenshotMixin, Ch
         mode: str = "hybrid",
         rounds: int = 3,
         radius: int = 300,
-        button: str = "right",
+        button: Optional[str] = None,
         delay_after: float = 1.5
     ) -> Dict[str, Any]:
         """
-        3D 场景暴力晃动压力测试 (Canvas / UE5 WebRTC Stress Drag)
+        3D 场景暴力晃动压力测试 (Canvas / UE5 WebRTC / Three.js Stress Drag)
         在严格锁定的中央安全三维视口包围盒 [0.28W~0.72W, 0.20H~0.78H] 内，
         执行高频 8 字螺旋轨道甩动 + 正反向急停横扫 + 突发滚轮推拉风暴，
         专门诱发 UE5 像素流花屏断流、LOD 切换破面、WebGL Context Lost 与显存暴涨崩溃。
@@ -615,6 +622,8 @@ class ElectronDriver(NetworkMonitorMixin, DomExtractorMixin, ScreenshotMixin, Ch
         """
         if not self.page:
             raise RuntimeError("页面未就绪！")
+
+        button = button or getattr(settings, "orbit_mouse_button", "right")
 
         vp = self.get_viewport_info()
         w = int(vp.get("width", self.default_width))
@@ -850,11 +859,14 @@ class ElectronDriver(NetworkMonitorMixin, DomExtractorMixin, ScreenshotMixin, Ch
 
     def reload_page(self, delay_after: float = 2.0):
         """
-        【UE 像素流安全红线】坚决禁止使用 page.reload() 刷新网页！
-        刷新网页会导致 WebRTC PeerConnection 句柄销毁、推流信令断开引起 UE5 崩溃。
+        【3D 场景安全红线】坚决禁止使用 page.reload() 刷新网页！
+        在 WebRTC 像素流架构下会导致 UE5 崩溃断流；在纯前端 WebGL/Three.js 大屏下会导致大型模型与瓦片重载卡顿。
         如需在极端死锁时彻底重置，请调用 restart_app() 安全重启启动器。
         """
-        logger.warning("🚫 [UE Protection] 检测到页面刷新请求已拦截！在 WebRTC 像素流架构下，严禁刷新网页以防 UE 崩溃断流！")
+        if getattr(settings, "engine_type", "") == "webgl":
+            logger.warning("🚫 [WebGL Protection] 检测到页面刷新请求已拦截！在纯前端 3D 大屏下严禁刷新网页以防大型模型重载卡顿，已安全转换为路由回退。")
+        else:
+            logger.warning("🚫 [UE Protection] 检测到页面刷新请求已拦截！在 WebRTC 像素流架构下，严禁刷新网页以防 UE 崩溃断流！")
         try:
             self.navigate_back(delay_after=1.0)
         except Exception:

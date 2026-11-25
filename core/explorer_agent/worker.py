@@ -538,7 +538,7 @@ class ExplorerWorker:
                     mode=stress_mode,
                     rounds=rounds_val,
                     radius=radius_val,
-                    button="right",
+                    button=decision.get("button"),
                     delay_after=1.5
                 )
                 after_img_path = self.explore_dir / f"explore_step_{current_step}_after.png"
@@ -985,7 +985,7 @@ class ExplorerWorker:
                             direction = decision.get("direction", "left")
                             distance = int(decision.get("distance", 250))
                             logger.info(f"🌐 [3D Rotate] 执行三维视点旋转: 方向={direction}, 距离={distance}px, 旋转锚点=({x}, {y})")
-                            self.driver.rotate_3d(center_x=x, center_y=y, direction=direction, distance=distance, button="right", delay_after=1.5)
+                            self.driver.rotate_3d(center_x=x, center_y=y, direction=direction, distance=distance, button=decision.get("button"), delay_after=1.5)
                             time.sleep(1.0)
                             after_img_path = self.explore_dir / f"explore_step_{current_step}_after.png"
                             after_b64 = self.driver.capture_screenshot_base64(str(after_img_path))

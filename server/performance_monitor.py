@@ -92,9 +92,14 @@ class PerformanceMonitor:
             return {"cpu": 0.0, "mem_mb": 0.0, "alive": False}
 
     def collect_ue_metrics(self, app_name: str = "zhaiwan", allow_fallback: bool = False) -> Dict[str, Any]:
-        """采集 UE 伴生主进程及其引擎子进程的资源占用 (支持分项目精确匹配，彻底杜绝跨应用数据串线)"""
+        """采集 UE 伴生主进程或纯前端 3D (WebGL) Electron 进程树的资源占用 (支持分项目精确匹配，彻底杜绝跨应用数据串线)"""
         cfg = self.get_app_config(app_name)
-        ue_target = cfg.get("ue_process_name", f"{app_name}.exe").lower()
+        engine_type = settings.get_app_engine_type(app_name) if hasattr(settings, "get_app_engine_type") else str(cfg.get("engine_type", "ue5")).lower()
+        if "ue_process_name" in cfg:
+            ue_target = str(cfg.get("ue_process_name") or "").strip().lower()
+        else:
+            ue_target = f"{app_name}.exe".lower()
+        is_webgl_mode = (engine_type == "webgl") or (not ue_target)
         exe_path = cfg.get("exe_path", "")
         exe_stem = Path(exe_path).name.lower() if exe_path else ""
         app_keyword = app_name.lower()
@@ -122,7 +127,7 @@ class PerformanceMonitor:
         if not candidates:
             return {"ue_pid": None, "ue_cpu_percent": None, "ue_cpu_raw_percent": None, "ue_memory_mb": None, "ue_commit_mb": None}
 
-        # 选出内存最大的为主 UE 进程 (UE5 Shipping 或 Launcher)
+        # 选出内存最大的为主进程 (UE5 Shipping 或 WebGL 主渲染/GPU 进程)
         main_ue = None
         max_rss = -1
         for p in candidates:
@@ -136,6 +141,39 @@ class PerformanceMonitor:
 
         if not main_ue:
             return {"ue_pid": None, "ue_cpu_percent": None, "ue_cpu_raw_percent": None, "ue_memory_mb": None, "ue_commit_mb": None}
+
+        logical_cores = psutil.cpu_count(logical=True) or 1
+
+        if is_webgl_mode:
+            # 纯前端 3D (Three.js / Cesium) 模式下，3D 显存与内存分布在 Electron Renderer/GPU 进程树中，汇总整棵进程树
+            total_cpu = 0.0
+            total_mem_mb = 0.0
+            total_commit_mb = 0.0
+            for p in candidates:
+                with self._lock:
+                    cached = self._cached_procs.get(p.pid)
+                    if not cached or not cached.is_running():
+                        self._cached_procs[p.pid] = p
+                        cached = p
+                        try:
+                            cached.cpu_percent(interval=None)
+                        except Exception:
+                            pass
+                    stats = self._get_process_cpu_mem(cached)
+                total_cpu += stats["cpu"]
+                total_mem_mb += stats["mem_mb"]
+                detailed = SystemMemoryGuard.get_process_detailed_memory(p.pid)
+                total_commit_mb += detailed.get("private_mb", 0.0)
+
+            normalized_cpu = round(total_cpu / logical_cores, 2)
+            return {
+                "ue_pid": main_ue.pid,
+                "ue_cpu_percent": normalized_cpu,
+                "ue_cpu_raw_percent": round(total_cpu, 2),
+                "ue_memory_mb": round(total_mem_mb, 2),
+                "ue_commit_mb": round(total_commit_mb, 2),
+                "cpu_cores": logical_cores
+            }
 
         # 缓存 Process 实例以保证 cpu_percent 准确非阻塞计算
         with self._lock:
@@ -155,7 +193,6 @@ class PerformanceMonitor:
         detailed_mem = SystemMemoryGuard.get_process_detailed_memory(main_ue.pid)
         ue_commit_mb = detailed_mem.get("private_mb", 0.0)
 
-        logical_cores = psutil.cpu_count(logical=True) or 1
         raw_cpu = stats["cpu"]
         normalized_cpu = round(raw_cpu / logical_cores, 2) if raw_cpu is not None else None
 
@@ -347,34 +384,52 @@ class PerformanceMonitor:
                 heap_used_mb = round(float(metric_map.get("JSHeapUsedSize", 0)) / (1024 * 1024), 2)
                 heap_total_mb = round(float(metric_map.get("JSHeapTotalSize", 0)) / (1024 * 1024), 2)
 
-                # 2. 采集前端组件与 WebRTC 动态指标
+                # 2. 采集前端组件与 WebRTC / WebGL 动态指标 (支持穿透同源 iframe)
                 eval_script = """
                 (() => {
                     let echartsCount = 0;
-                    try {
-                        const echartsDomList = document.querySelectorAll('[_echarts_instance_]');
-                        echartsCount = echartsDomList.length;
-                    } catch (e) {}
-
-                    const canvases = document.querySelectorAll('canvas').length;
-                    const videos = document.querySelectorAll('video');
+                    let canvasCount = 0;
+                    let videoCount = 0;
                     let totalPlayedFrames = 0;
-                    
-                    for (let i = 0; i < videos.length; i++) {
-                        const v = videos[i];
-                        if (typeof v.getVideoPlaybackQuality === 'function') {
-                            const q = v.getVideoPlaybackQuality();
-                            if (q && q.totalVideoFrames) {
-                                totalPlayedFrames += q.totalVideoFrames;
+
+                    function scanDoc(doc) {
+                        if (!doc) return;
+                        try {
+                            echartsCount += doc.querySelectorAll('[_echarts_instance_]').length;
+                        } catch (e) {}
+                        try {
+                            canvasCount += doc.querySelectorAll('canvas').length;
+                        } catch (e) {}
+                        try {
+                            const videos = doc.querySelectorAll('video');
+                            videoCount += videos.length;
+                            for (let i = 0; i < videos.length; i++) {
+                                const v = videos[i];
+                                if (typeof v.getVideoPlaybackQuality === 'function') {
+                                    const q = v.getVideoPlaybackQuality();
+                                    if (q && q.totalVideoFrames) {
+                                        totalPlayedFrames += q.totalVideoFrames;
+                                    }
+                                }
                             }
-                        }
+                        } catch (e) {}
+                        try {
+                            const iframes = doc.querySelectorAll('iframe');
+                            for (let i = 0; i < iframes.length; i++) {
+                                try {
+                                    const childDoc = iframes[i].contentDocument || (iframes[i].contentWindow && iframes[i].contentWindow.document);
+                                    if (childDoc && childDoc !== doc) scanDoc(childDoc);
+                                } catch (e) {}
+                            }
+                        } catch (e) {}
                     }
 
+                    scanDoc(document);
                     let scope = window.location.hash || window.location.pathname || 'unknown';
                     return {
                         echarts: echartsCount,
-                        canvas: canvases,
-                        video: videos.length,
+                        canvas: canvasCount,
+                        video: videoCount,
                         frames: totalPlayedFrames,
                         scope: scope
                     };
@@ -388,20 +443,47 @@ class PerformanceMonitor:
                 eval_raw = ws.recv()
                 eval_val = json.loads(eval_raw).get("result", {}).get("result", {}).get("value", {})
 
-                # 计算 WebRTC 实时播放帧率 (FPS)
+                # 计算 WebRTC 实时播放帧率或 WebGL requestAnimationFrame 实时渲染帧率 (FPS)
                 now_t = time.time()
                 current_frames = eval_val.get("frames", 0)
                 fps = None
                 fps_key = f"{app_name}_{target_page.get('id', 'main')}"
 
-                prev_state = self._cached_fps_state.get(fps_key)
-                if prev_state and prev_state.get("time") and (now_t - prev_state["time"] > 0.5):
-                    dt = now_t - prev_state["time"]
-                    dframes = current_frames - prev_state["frames"]
-                    if dframes >= 0:
-                        fps = round(dframes / dt, 1)
-
-                self._cached_fps_state[fps_key] = {"frames": current_frames, "time": now_t}
+                if eval_val.get("video", 0) > 0:
+                    prev_state = self._cached_fps_state.get(fps_key)
+                    if prev_state and prev_state.get("time") and (now_t - prev_state["time"] > 0.5):
+                        dt = now_t - prev_state["time"]
+                        dframes = current_frames - prev_state["frames"]
+                        if dframes >= 0:
+                            fps = round(dframes / dt, 1)
+                    self._cached_fps_state[fps_key] = {"frames": current_frames, "time": now_t}
+                elif eval_val.get("canvas", 0) > 0:
+                    raf_script = """
+                    (() => new Promise((resolve) => {
+                        if (typeof requestAnimationFrame !== 'function') { resolve(null); return; }
+                        let frames = 0;
+                        const start = performance.now();
+                        function tick(now) {
+                            frames += 1;
+                            const elapsed = now - start;
+                            if (elapsed >= 250) {
+                                resolve(elapsed > 0 ? Math.round((frames * 1000 / elapsed) * 10) / 10 : null);
+                            } else {
+                                requestAnimationFrame(tick);
+                            }
+                        }
+                        requestAnimationFrame(tick);
+                    }))()
+                    """
+                    ws.send(json.dumps({
+                        "id": 4,
+                        "method": "Runtime.evaluate",
+                        "params": {"expression": raf_script, "awaitPromise": True, "returnByValue": True}
+                    }))
+                    raf_raw = ws.recv()
+                    raf_val = json.loads(raf_raw).get("result", {}).get("result", {}).get("value")
+                    if isinstance(raf_val, (int, float)):
+                        fps = float(raf_val)
 
                 return {
                     "cdp_online": True,
@@ -706,8 +788,7 @@ class PerformanceMonitor:
 
         while not self._ambient_stop_event.is_set():
             try:
-                apps_cfg = getattr(settings, "apps", {}) or {}
-                target_apps = list(apps_cfg.keys()) if apps_cfg else ["zhaiwan", "tianrui", "liwutong"]
+                target_apps = settings.get_app_keys() if hasattr(settings, "get_app_keys") else list((getattr(settings, "apps", {}) or {}).keys())
 
                 for app_name in target_apps:
                     snapshot = self.collect_full_snapshot(app_name=app_name)
@@ -873,22 +954,18 @@ class PerformanceMonitor:
     def get_all_apps_live_status(self) -> List[Dict[str, Any]]:
         """获取所有已配置应用的即时运行状态与专用提交量 (分项目独立检测)"""
         apps_cfg = getattr(settings, "apps", {}) or {}
-        friendly_titles = {
-            "tianrui": "四川天瑞",
-            "zhaiwan": "寨湾矿山",
-            "liwutong": "里伍铜矿山"
-        }
-        target_keys = ["tianrui", "zhaiwan", "liwutong"]
-        for k in apps_cfg.keys():
-            if k not in target_keys:
-                target_keys.append(k)
+        target_keys = settings.get_app_keys() if hasattr(settings, "get_app_keys") else list(apps_cfg.keys())
 
         result = []
         for app_name in target_keys:
             cfg = apps_cfg.get(app_name, {})
             ue_metrics = self.collect_ue_metrics(app_name, allow_fallback=False)
             cdp_metrics = self.collect_cdp_metrics(app_name)
-            title = friendly_titles.get(app_name) or cfg.get("name") or cfg.get("title") or app_name
+            title = (
+                settings.get_app_display_name(app_name)
+                if hasattr(settings, "get_app_display_name")
+                else (cfg.get("name") or cfg.get("title") or app_name)
+            )
             is_online = bool(ue_metrics.get("ue_pid")) or cdp_metrics.get("cdp_online", False)
             result.append({
                 "app_name": app_name,

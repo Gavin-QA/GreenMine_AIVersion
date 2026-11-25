@@ -154,7 +154,7 @@ class ActionRunner:
                     stress_mode = str(step.get("mode", "hybrid"))
                     rounds = int(step.get("rounds", 3))
                     radius = int(step.get("radius", 300))
-                    btn = str(step.get("button", "right"))
+                    btn = step.get("button") or None
                     visual_assert = bool(step.get("visual_assert", True))
                     self._do_canvas_stress_drag(
                         prompt=prompt,
@@ -178,7 +178,7 @@ class ActionRunner:
                 elif step_type in ("rotate_3d", "orbit"):
                     direction = step.get("direction", "left")
                     distance = int(step.get("distance", 250))
-                    button = step.get("button", "right")
+                    button = step.get("button") or None
                     self._do_rotate_3d(prompt, direction=direction, distance=distance, button=button)
                 elif step_type in ("wheel", "mouse_wheel"):
                     delta_x = float(step.get("delta_x", 0))
@@ -459,7 +459,7 @@ class ActionRunner:
             self.driver.mark_action_timestamp()
         self.driver.zoom_3d(x=target_x, y=target_y, direction=direction, steps=steps)
 
-    def _do_rotate_3d(self, prompt: str = None, direction: str = "left", distance: int = 250, button: str = "right"):
+    def _do_rotate_3d(self, prompt: str = None, direction: str = "left", distance: int = 250, button: Optional[str] = None):
         """执行三维场景轨道平滑旋转"""
         cx, cy = None, None
         if prompt and prompt.strip():
@@ -757,7 +757,7 @@ class ActionRunner:
         mode: str = "hybrid",
         rounds: int = 3,
         radius: int = 300,
-        button: str = "right",
+        button: Optional[str] = None,
         visual_assert: bool = True
     ):
         """

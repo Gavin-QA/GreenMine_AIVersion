@@ -44,7 +44,8 @@ def main():
     if args.app:
         apps_to_restore.append(args.app)
     elif args.all:
-        apps_to_restore = ["zhaiwan", "tianrui", "liwutong"]
+        from config.settings import settings
+        apps_to_restore = settings.get_app_keys() if hasattr(settings, "get_app_keys") else ["zhaiwan", "tianrui", "liwutong", "honglin", "yulinxi"]
     else:
         apps_to_restore = ["zhaiwan"]
 

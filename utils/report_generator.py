@@ -99,12 +99,13 @@ class ReportGenerator:
         global_bugs_map = {}
         bugs_base = Path(__file__).resolve().parent.parent / "artifacts" / "bugs"
         active_app = None
+        from config.settings import settings
+        known_apps = set(settings.get_app_keys()) | {"zhaiwan", "tianrui", "liwutong", "honglin", "yulinxi"}
         for p in self.run_dir.parts:
-            if p in ["zhaiwan", "tianrui", "liwutong"]:
+            if p in known_apps:
                 active_app = p
                 break
         if not active_app:
-            from config.settings import settings
             active_app = getattr(settings, "active_app", "default")
         global_bugs_path = bugs_base / f"global_bugs_{active_app}.json"
         if global_bugs_path.exists():
@@ -388,8 +389,10 @@ class ReportGenerator:
                     except Exception:
                         pass
 
-        # 预期目标和限制
-        limit_match = re.search(r"🛑 最大步数限制: (\d+) \| 最大时间: (\d+)分钟", text)
+        # 预期目标和限制（兼容新版 [ExplorerAgent] 与旧版日志格式）
+        limit_match = re.search(r"最大步数[:：]\s*(\d+)\s*[,，]\s*超时[:：]\s*(\d+)\s*分钟", text)
+        if not limit_match:
+            limit_match = re.search(r"🛑 最大步数限制:\s*(\d+)\s*\|\s*最大时间:\s*(\d+)\s*分钟", text)
         if limit_match:
             data["kpi"]["max_steps"] = limit_match.group(1)
             data["kpi"]["max_time"] = f"{limit_match.group(2)} 分钟"
@@ -697,8 +700,8 @@ class ReportGenerator:
         is_yaml_mode = data['run_id'].startswith("yaml_")
         is_smoke_mode = data['run_id'].startswith("smoke_")
         if is_smoke_mode:
-            hero_title = "⚡ Electron Vision AI · 二级业务全量冒烟巡检报告"
-            badge_text = "全量冒烟门禁模式"
+            hero_title = "测试报告"
+            badge_text = "全量冒烟模式"
             planner_kpi_style_attr = 'style="display:none;"'
             pass_rate_kpi_style_attr = ''
             tab_topology_style = "display:none;"
@@ -706,8 +709,8 @@ class ReportGenerator:
             hero_meta_style = ''
             timeline_tab_name = "🎬 业务菜单巡检大盘"
         elif is_yaml_mode:
-            hero_title = "⚡ Electron Vision AI · 自动化回归测试报告"
-            badge_text = "YAML 强校验模式"
+            hero_title = "测试报告"
+            badge_text = "YAML 回归模式"
             planner_kpi_style_attr = 'style="display:none;"'
             pass_rate_kpi_style_attr = ''
             tab_topology_style = "display:none;"
@@ -715,8 +718,8 @@ class ReportGenerator:
             hero_meta_style = 'style="display:none;"'
             timeline_tab_name = "🎬 用例执行链路"
         else:
-            hero_title = "⚡ Electron Vision AI · 自主探索测试报告"
-            badge_text = "自主探索驱动"
+            hero_title = "测试报告"
+            badge_text = "自主探索模式"
             planner_kpi_style_attr = ''
             pass_rate_kpi_style_attr = 'style="display:none;"'
             tab_topology_style = ""

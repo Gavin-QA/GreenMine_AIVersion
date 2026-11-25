@@ -151,9 +151,16 @@ def check_launcher_environment(settings: Any, ignore_check: bool = False, custom
     nplusone_url = str(data.get("nplusoneUrl", "")).strip()
     big_screen_dist = str(data.get("BIG_SCREEN_DIST", "")).strip()
     ue_dist = str(data.get("UE_DIST", "")).strip()
+    minescope_dist = str(data.get("MINESCOPE_DIST", "")).strip()
+    offline_package_root = str(data.get("OFFLINE_PACKAGE_ROOT", "")).strip()
     nats_ws_url = str(data.get("natsWsUrl", "")).strip()
     ue_name = str(data.get("UEName", active_app)).strip()
     start_port = data.get("startPort", "")
+    engine_type = (
+        settings.get_app_engine_type(active_app)
+        if hasattr(settings, "get_app_engine_type")
+        else getattr(settings, "engine_type", "ue5")
+    )
 
     # 提取 TTS 与 NATS 订阅等运维扩展参数
     tts_enabled = bool(data.get("ttsEnabled", False))
@@ -174,6 +181,7 @@ def check_launcher_environment(settings: Any, ignore_check: bool = False, custom
 
     CURRENT_LAUNCHER_ENV = {
         "app_name": active_app,
+        "engine_type": engine_type,
         "launcher_version": launcher_version,
         "machine_id": machine_id,
         "config_file": str(config_file),
@@ -182,6 +190,8 @@ def check_launcher_environment(settings: Any, ignore_check: bool = False, custom
         "nplusone_url": nplusone_url,
         "big_screen_dist": big_screen_dist,
         "ue_dist": ue_dist,
+        "minescope_dist": minescope_dist,
+        "offline_package_root": offline_package_root,
         "tts_enabled": tts_enabled,
         "nats_ws_url": nats_ws_url,
         "nats_subjects": nats_subjects,
@@ -194,6 +204,10 @@ def check_launcher_environment(settings: Any, ignore_check: bool = False, custom
         from utils.paths import get_run_dir
         run_dir = get_run_dir()
         env_dump_path = run_dir / "env_info.json"
+        if os.getenv("VISION_TRIGGER_TYPE"):
+            CURRENT_LAUNCHER_ENV["trigger_type"] = os.getenv("VISION_TRIGGER_TYPE")
+        if os.getenv("VISION_TASK_NAME"):
+            CURRENT_LAUNCHER_ENV["task_name"] = os.getenv("VISION_TASK_NAME")
         env_dump_path.write_text(json.dumps(CURRENT_LAUNCHER_ENV, indent=2, ensure_ascii=False), encoding="utf-8")
     except Exception:
         pass
@@ -216,13 +230,18 @@ def check_launcher_environment(settings: Any, ignore_check: bool = False, custom
     else:
         log.info("🔍 [Pre-flight 环境准入巡检] ⚠️ 环境与预期不符！")
     ver_str = f" v{launcher_version}" if launcher_version else ""
-    log.info(f"   - 目标客户端: {active_app}{ver_str} (UEName: {ue_name}, 启动端口: {start_port})")
+    log.info(f"   - 目标客户端: {active_app}{ver_str} (引擎: {engine_type}, UEName: {ue_name}, 启动端口: {start_port})")
     if machine_id:
         log.info(f"   - 设备识别码: {machine_id}")
     log.info(f"   - 配置文件:   {config_file}")
     log.info(f"   - 当前环境:   {env_name} [{nplusone_url}]")
     log.info(f"   - 前端包目录: {big_screen_dist}")
-    log.info(f"   - UE 引擎包:  {ue_dist}")
+    if minescope_dist:
+        log.info(f"   - MineScope 场景: {minescope_dist}")
+    if offline_package_root:
+        log.info(f"   - 离线资源包: {offline_package_root}")
+    if ue_dist or not minescope_dist:
+        log.info(f"   - UE 引擎包:  {ue_dist}")
     tts_status_str = "已开启 (监听并播报)" if tts_enabled else "未开启"
     log.info(f"   - 语音播报TTS: {tts_status_str}")
     if nats_ws_url:

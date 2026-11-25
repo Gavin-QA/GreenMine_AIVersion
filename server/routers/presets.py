@@ -325,8 +325,8 @@ def launch_preset_task(
     now = datetime.datetime.now()
     task_id = f"task_{now.strftime('%Y%m%d_%H%M%S')}"
 
-    app_short_names = {"zhaiwan": "寨湾", "liwutong": "里伍铜", "tianrui": "天瑞"}
-    short_mine = app_short_names.get(p_app, p_app)
+    from config.settings import settings
+    short_mine = settings.get_app_short_name(p_app) if hasattr(settings, "get_app_short_name") else p_app
     clean_title = re.sub(r"^【.*?】\s*", "", p_title)
 
     task = TaskRun(

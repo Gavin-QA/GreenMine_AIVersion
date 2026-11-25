@@ -66,12 +66,11 @@ def get_runtime_environment_context(app_key: Optional[str] = None) -> Dict[str, 
     apps_cfg = getattr(settings, "apps", {})
     app_info = apps_cfg.get(target_app, {})
 
-    app_names = {
-        "zhaiwan": "寨湾矿山",
-        "tianrui": "天瑞矿山",
-        "liwutong": "里伍铜矿",
-    }
-    app_chinese = app_names.get(target_app, f"{target_app}项目")
+    app_chinese = (
+        settings.get_app_display_name(target_app)
+        if hasattr(settings, "get_app_display_name")
+        else target_app
+    )
 
     launcher_path = app_info.get("launcher_path") or app_info.get("exe_path") or getattr(settings, "app_path", "")
     launcher_ver = get_file_version_fast(launcher_path)
