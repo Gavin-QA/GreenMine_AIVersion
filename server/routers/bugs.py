@@ -23,6 +23,8 @@ from ..schemas import (
     BugUpdateCompatibleRequest,
     BugUpdateResultResponse,
     BugDeleteResponse,
+    BugMergeRequest,
+    BugMergeResponse,
     ZentaoSubmitRequest,
     ZentaoSyncResponse,
     BatchZentaoSyncRequest,
@@ -175,6 +177,41 @@ def list_bugs(
         "page": current_page,
         "page_size": current_page_size,
         "items": items,
+    }
+
+
+@router.post(
+    "/api/bugs/merge",
+    response_model=BugMergeResponse,
+    tags=["3. 缺陷治理与禅道同步"],
+    summary="同源缺陷合并：将源缺陷合并至主缺陷并聚合数据",
+    description="自动累加复现频次、汇总受影响页面路径、融合复现轨迹快照、升级严重程度，并将源缺陷标记为已合并重定向。",
+)
+async def merge_bugs_api(req: BugMergeRequest):
+    """同源缺陷资产合并接口"""
+    from utils.bug_updater import merge_bug_records
+
+    result = merge_bug_records(
+        source_id=req.source_id,
+        target_id=req.target_id,
+        sync_status=req.sync_status,
+        assignee=req.assignee,
+    )
+
+    if not result.get("success"):
+        raise HTTPException(
+            status_code=400,
+            detail=result.get("error", "同源缺陷合并失败"),
+        )
+
+    return {
+        "code": 200,
+        "message": f"缺陷 [{req.source_id}] 已成功合并至主缺陷 [{req.target_id}]！数据与频次已多端同步！",
+        "source_id": req.source_id,
+        "target_id": req.target_id,
+        "total_occurrences": result.get("total_occurrences", 1),
+        "affected_modules": result.get("affected_modules", []),
+        "status": result.get("status", "激活"),
     }
 
 

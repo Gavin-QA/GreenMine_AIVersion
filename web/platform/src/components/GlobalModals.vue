@@ -21,6 +21,11 @@
 
                     </a>
 
+                    <span v-if="selectedBug.status === '已合并'" class="badge"
+                      style="background: rgba(129, 140, 248, 0.18); color: #818cf8; border: 1px solid rgba(129, 140, 248, 0.35);">
+                      🔗 已合并至 {{ selectedBug.merged_into ? '#' + selectedBug.merged_into : '主缺陷' }}
+                    </span>
+
                   </h3>
 
                 </div>
@@ -86,6 +91,17 @@
 
                 </div>
 
+              </div>
+
+              <!-- 受影响的业务模块 (同源合并聚合) -->
+              <div class="form-group" v-if="selectedBug.affected_modules && selectedBug.affected_modules.length > 0">
+                <label class="form-label">📍 受影响的业务模块 (共 {{ selectedBug.affected_modules.length }} 个页面)</label>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                  <span v-for="m in selectedBug.affected_modules" :key="m"
+                    style="font-size: 12px; background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); padding: 3px 8px; border-radius: 4px;">
+                    📍 {{ m }}
+                  </span>
+                </div>
               </div>
 
               <div class="form-group" v-if="selectedBug.run_id || selectedBug.task_id">
@@ -273,7 +289,14 @@
 
                 </button>
 
-                <button v-if="!selectedBug.zentao_id" class="btn btn-primary" :disabled="selectedBug._syncing"
+                <button v-if="selectedBug.status !== '已合并'" class="btn btn-secondary"
+                  style="border-color: #818cf8; color: #818cf8;"
+                  @click="openMergeBugModal(selectedBug)"
+                  title="将此缺陷合并到同源主缺陷">
+                  🔗 合并至同源缺陷
+                </button>
+
+                <button v-if="!selectedBug.zentao_id && selectedBug.status !== '已合并'" class="btn btn-primary" :disabled="selectedBug._syncing"
                   @click="syncZenTao(selectedBug)">
                   {{ selectedBug._syncing ? '正在提交至禅道...' : '提交至禅道' }}
                 </button>
@@ -686,6 +709,135 @@
 
             </div>
 
+          </div>
+
+          <!-- 🔗 同源缺陷合并弹窗 -->
+          <div class="modal-overlay" v-if="mergeModalVisible" style="z-index: 1250;" @click.self="closeMergeBugModal">
+            <div class="modal-content" style="width: min(720px, 94vw); max-width: 94vw; max-height: 90vh; overflow-y: auto;">
+              <div class="modal-header">
+                <h3>🔗 同源缺陷合并</h3>
+                <button class="modal-close" @click="closeMergeBugModal">&times;</button>
+              </div>
+
+              <!-- 待合并副缺陷 (Source Bug) -->
+              <div style="padding: 12px 14px; background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(129, 140, 248, 0.3); border-radius: 8px; margin-bottom: 16px;">
+                <div style="font-size: 11px; color: #818cf8; font-weight: 600; margin-bottom: 6px;">
+                  📤 待合并副缺陷 (Source Bug)
+                </div>
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                  <strong style="color: #22c7d8; font-family: monospace;">{{ mergeSourceBug?.id }}</strong>
+                  <span class="badge" :class="'badge-' + (mergeSourceBug?.severity || 'medium').toLowerCase()">
+                    {{ mergeSourceBug?.severity }}
+                  </span>
+                  <span class="badge" style="background: rgba(148, 163, 184, 0.2); color: #cbd5e1;">
+                    {{ mergeSourceBug?.status }}
+                  </span>
+                  <span style="font-size: 12px; color: #94a3b8;">
+                    频次: <strong style="color: #38bdf8;">{{ mergeSourceBug?.occurrences }}</strong> 次
+                  </span>
+                </div>
+                <div style="font-size: 12px; color: #e2e8f0; margin-top: 6px; font-weight: 500;">
+                  {{ mergeSourceBug?.title }}
+                </div>
+                <div v-if="mergeSourceBug?.ui_path" style="font-size: 11px; color: #94a3b8; margin-top: 4px;">
+                  📍 页面路径: {{ mergeSourceBug?.ui_path }}
+                </div>
+                <div v-if="mergeSourceBug?.remark" style="font-size: 11px; color: #fbbf24; margin-top: 4px;">
+                  💬 备注/关闭原因: {{ mergeSourceBug?.remark }}
+                </div>
+              </div>
+
+              <div style="text-align: center; margin: -6px 0 10px; color: #818cf8; font-size: 18px;">
+                ⬇️ 合并归流至主缺陷
+              </div>
+
+              <!-- 目标主缺陷选择 -->
+              <div class="form-group">
+                <label class="form-label" style="display: flex; justify-content: space-between; align-items: center;">
+                  <span>🎯 选择合并归属的目标主缺陷 (Target Primary Bug)</span>
+                  <span style="font-size: 11px; color: #94a3b8;">仅显示同应用未合并缺陷</span>
+                </label>
+                <select class="form-control" v-model="mergeTargetId" style="background: #121a24; color: #e2e8f0;">
+                  <option value="" disabled>-- 请选择目标主缺陷 --</option>
+                  <option v-for="cand in mergeCandidateBugs" :key="cand.id" :value="cand.id">
+                    [{{ cand.id }}] ({{ cand.occurrences }}次 · {{ cand.status }}) {{ cand.title }} ({{ cand.ui_path || '无路径' }})
+                  </option>
+                </select>
+              </div>
+
+              <!-- 合并预测预览卡片 -->
+              <div v-if="selectedMergeTarget" style="padding: 12px 14px; background: rgba(34, 199, 216, 0.06); border: 1px solid rgba(34, 199, 216, 0.25); border-radius: 8px; margin-bottom: 16px;">
+                <div style="font-size: 11px; color: #22c7d8; font-weight: 600; margin-bottom: 8px;">
+                  ✨ 合并后主缺陷数据画像预测
+                </div>
+                <div class="grid-2" style="font-size: 12px; gap: 8px;">
+                  <div>
+                    <span style="color: #94a3b8;">累计复现频次: </span>
+                    <strong style="color: #00e676; font-size: 14px;">
+                      {{ (selectedMergeTarget.occurrences || 1) + (mergeSourceBug?.occurrences || 1) }} 次
+                    </strong>
+                    <span style="font-size: 11px; color: #64748b;">
+                      ({{ selectedMergeTarget.occurrences || 1 }} + {{ mergeSourceBug?.occurrences || 1 }})
+                    </span>
+                  </div>
+                  <div>
+                    <span style="color: #94a3b8;">综合最高严重度: </span>
+                    <span class="badge" :class="'badge-' + predictedMergeSeverity.toLowerCase()">
+                      {{ predictedMergeSeverity }}
+                    </span>
+                  </div>
+                </div>
+
+                <div style="margin-top: 8px; font-size: 12px;">
+                  <span style="color: #94a3b8;">合并后涵盖模块: </span>
+                  <div style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px;">
+                    <span v-for="m in predictedAffectedModules" :key="m"
+                      style="font-size: 11px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); padding: 1px 6px; border-radius: 3px;">
+                      📍 {{ m }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 协同选项 -->
+              <div class="form-group" style="background: rgba(255, 255, 255, 0.03); padding: 10px 14px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.08);">
+                <label style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer; margin: 0;">
+                  <input type="checkbox" v-model="mergeSyncStatus" style="margin-top: 3px; accent-color: #22c7d8; width: 16px; height: 16px;">
+                  <div style="font-size: 12px;">
+                    <strong style="color: #e2e8f0;">协同继承关闭状态与误报原因</strong>
+                    <div style="color: #94a3b8; font-size: 11px; margin-top: 2px;">
+                      若待合并副缺陷状态为【误报】或【已关闭】，将主缺陷同步标记为相同状态，并将关闭原因自动注入主缺陷备注。
+                    </div>
+                  </div>
+                </label>
+              </div>
+
+              <!-- 责任人指派 -->
+              <div class="form-group" v-if="selectedMergeTarget">
+                <label class="form-label">合并后主缺陷责任人</label>
+                <select class="form-control" v-model="mergeAssignee" style="background: #121a24; color: #e2e8f0;">
+                  <option value="">保留目标主缺陷责任人: {{ selectedMergeTarget.assignee }}</option>
+                  <option v-if="mergeSourceBug && mergeSourceBug.assignee !== selectedMergeTarget.assignee" :value="mergeSourceBug.assignee">
+                    采用源缺陷责任人: {{ mergeSourceBug.assignee }}
+                  </option>
+                  <option value="陈贻雄">陈贻雄 (前端)</option>
+                  <option value="梅本霞">梅本霞 (后端)</option>
+                  <option value="李云骢">李云骢 (数据接入)</option>
+                  <option value="靳正武">靳正武 (数据接入)</option>
+                </select>
+              </div>
+
+              <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+                <button class="btn btn-secondary" @click="closeMergeBugModal" :disabled="isMergingBug">
+                  取消
+                </button>
+                <button class="btn btn-primary" @click="submitMergeBug" :disabled="!mergeTargetId || isMergingBug" style="background: linear-gradient(135deg, #6366f1, #818cf8);">
+                  <span v-if="isMergingBug" class="spinner-icon"></span>
+                  <span v-if="isMergingBug">正在合并数据...</span>
+                  <span v-else>🔗 确认合并缺陷</span>
+                </button>
+              </div>
+            </div>
           </div>
 
         <!-- 🌐 运行环境与配置基线快照弹窗 (env_info.json) -->

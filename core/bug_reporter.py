@@ -102,6 +102,15 @@ class BugReporter:
         now_date = datetime.now().strftime("%Y-%m-%d")
 
         if dup_id:
+            # 追溯合并重定向：若该 Bug 已经被合并至主缺陷，自动归流到主缺陷
+            cand_bug = next((b for b in self.global_bugs if b.get("id") == dup_id), None)
+            visited = set()
+            while cand_bug and cand_bug.get("merged_into") and cand_bug.get("merged_into") not in visited:
+                root_id = cand_bug["merged_into"]
+                visited.add(root_id)
+                logger.info(f"🔀 [Merge Redirect] 命中已合并缺陷 [{cand_bug.get('id')}]，自动重定向至主缺陷 [{root_id}]")
+                dup_id = root_id
+                cand_bug = next((b for b in self.global_bugs if b.get("id") == root_id), None)
 
             logger.info(f"🔍 发现重复缺陷，将追加复现记录到历史 Bug: [{dup_id}]")
 
@@ -522,15 +531,15 @@ class BugReporter:
 
         # 1. 筛选近期激活或未解决的 Bug（为了省 token，只传前 25 个未关闭的）
 
-        active_bugs = [b for b in self.global_bugs if b.get("status") not in ("已关闭", "误报")][-25:]
+        active_bugs = [b for b in self.global_bugs if b.get("status") not in ("已关闭", "误报", "已合并")][-25:]
 
-        # 2. 筛选已关闭或标记为误报屏蔽的历史已知条目（最多取最近 20 个，用于防范历史误报再次被当作新Bug）
+        # 2. 筛选已关闭、标记为误报屏蔽或已合并的历史已知条目（最多取最近 20 个，用于防范历史已知问题再次被当作新Bug）
 
         closed_or_noise_bugs = [
 
             b for b in self.global_bugs 
 
-            if b.get("status") in ("已关闭", "误报") or "误报" in str(b.get("tags", [])) or "误报" in str(b.get("analysis_notes", ""))
+            if b.get("status") in ("已关闭", "误报", "已合并") or "误报" in str(b.get("tags", [])) or "误报" in str(b.get("analysis_notes", ""))
 
         ][-20:]
 
@@ -654,6 +663,12 @@ class BugReporter:
                     return None
 
                 logger.info(f"💡 查重理由: {reason}")
+
+                # 若命中了已被合并的副 Bug，自动将 dup_id 解析为主 Bug
+                tgt_b = next((b for b in self.global_bugs if b.get("id") == dup_id), None)
+                if tgt_b and tgt_b.get("merged_into"):
+                    logger.info(f"🔀 [Merge Redirect] 查重结果 [{dup_id}] 已合并至主缺陷 [{tgt_b['merged_into']}]，自动重定向！")
+                    dup_id = tgt_b["merged_into"]
 
                 return dup_id
 

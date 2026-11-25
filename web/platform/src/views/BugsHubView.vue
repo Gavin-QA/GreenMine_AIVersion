@@ -67,6 +67,7 @@
                     <option value="已提单">📋 已提单</option>
                     <option value="误报">⚪ 误报</option>
                     <option value="已解决">✅ 已解决</option>
+                    <option value="已合并">🔗 已合并</option>
                   </select>
                 </div>
 
@@ -218,8 +219,14 @@
 
                       <div style="font-weight: 500; cursor: pointer;" @click="viewBugDetail(b)">{{ b.title }}</div>
 
+                      <div v-if="b.affected_modules && b.affected_modules.length > 1" style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px;">
+                        <span v-for="m in b.affected_modules" :key="m" style="font-size: 10px; background: rgba(56, 189, 248, 0.1); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.2); padding: 0 4px; border-radius: 3px;">
+                          📍 {{ m }}
+                        </span>
+                      </div>
+
                       <div
-                        style="font-size: 11px; color: var(--text-muted); max-width: 450px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                        style="font-size: 11px; color: var(--text-muted); max-width: 450px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px;">
 
                         {{ b.actual_error }}
 
@@ -235,7 +242,14 @@
 
                     <td>{{ b.assignee }}</td>
 
-                    <td>{{ b.status }}</td>
+                    <td>
+                      <span v-if="b.status === '已合并'" class="badge"
+                        style="background: rgba(129, 140, 248, 0.18); color: #818cf8; border: 1px solid rgba(129, 140, 248, 0.35);"
+                        :title="b.merged_into ? '已合并至 #' + b.merged_into : '已合并至同源主缺陷'">
+                        🔗 已合并{{ b.merged_into ? ' ➔ #' + b.merged_into.replace(/BUG-\d+-/, '') : '' }}
+                      </span>
+                      <span v-else>{{ b.status }}</span>
+                    </td>
 
                     <td>
 
@@ -274,13 +288,20 @@
 
                       </button>
 
-                      <button v-if="!b.zentao_id" class="btn btn-primary"
+                      <button v-if="b.status !== '已合并'" class="btn btn-secondary"
+                        style="padding: 4px 8px; font-size: 12px; margin-left: 6px; border-color: #818cf8; color: #818cf8;"
+                        @click="openMergeBugModal(b)"
+                        title="将此缺陷合并到同源主缺陷">
+                        🔗 合并
+                      </button>
+
+                      <button v-if="!b.zentao_id && b.status !== '已合并'" class="btn btn-primary"
                         style="padding: 4px 8px; font-size: 12px; margin-left: 6px;" :disabled="b._syncing"
                         @click="syncZenTao(b)">
                         {{ b._syncing ? '提单中...' : '推禅道' }}
                       </button>
 
-                      <!-- 仅未提交禅道的缺陷开放物理删除权限，已提单缺陷严禁随意删除 -->
+                      <!-- 仅未提交禅道且未合并的缺陷开放物理删除权限，已提单缺陷严禁随意删除 -->
                       <button v-if="!b.zentao_id" class="btn btn-secondary"
                         style="padding: 4px 8px; font-size: 12px; margin-left: 6px; border-color: #ff5252; color: #ff5252;"
                         :disabled="deletingBugId === b.id"

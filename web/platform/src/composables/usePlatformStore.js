@@ -755,6 +755,56 @@ export function usePlatformStore() {
 
     const editingBug = ref(null);
 
+    // 同源缺陷合并相关状态
+    const mergeModalVisible = ref(false);
+    const mergeSourceBug = ref(null);
+    const mergeTargetId = ref('');
+    const mergeSyncStatus = ref(true);
+    const mergeAssignee = ref('');
+    const isMergingBug = ref(false);
+
+    // 候选目标主缺陷列表 (同应用、排除自身与已合并的缺陷)
+    const mergeCandidateBugs = computed(() => {
+      if (!mergeSourceBug.value) return [];
+      const src = mergeSourceBug.value;
+      const srcApp = src.app_name || src.app || '';
+      return bugs.value.filter(b => {
+        if (b.id === src.id) return false;
+        if (b.status === '已合并') return false;
+        const bApp = b.app_name || b.app || '';
+        if (srcApp && bApp && srcApp !== bApp) return false;
+        return true;
+      });
+    });
+
+    const selectedMergeTarget = computed(() => {
+      if (!mergeTargetId.value) return null;
+      return bugs.value.find(b => b.id === mergeTargetId.value) || null;
+    });
+
+    const predictedMergeSeverity = computed(() => {
+      if (!selectedMergeTarget.value || !mergeSourceBug.value) return 'Medium';
+      const order = { 'Critical': 4, 'High': 3, 'Medium': 2, 'Low': 1 };
+      const s1 = selectedMergeTarget.value.severity || 'Medium';
+      const s2 = mergeSourceBug.value.severity || 'Medium';
+      return (order[s1] || 2) >= (order[s2] || 2) ? s1 : s2;
+    });
+
+    const predictedAffectedModules = computed(() => {
+      const set = new Set();
+      if (selectedMergeTarget.value) {
+        if (selectedMergeTarget.value.ui_path) set.add(selectedMergeTarget.value.ui_path.trim());
+        (selectedMergeTarget.value.affected_modules || []).forEach(m => m && set.add(m.trim()));
+      }
+      if (mergeSourceBug.value) {
+        if (mergeSourceBug.value.ui_path) set.add(mergeSourceBug.value.ui_path.trim());
+        (mergeSourceBug.value.affected_modules || []).forEach(m => m && set.add(m.trim()));
+      }
+      set.delete('');
+      set.delete('无');
+      return Array.from(set);
+    });
+
     const editForm = reactive({
 
       id: '',
@@ -2607,6 +2657,58 @@ export function usePlatformStore() {
 
     }
 
+    function openMergeBugModal(bug) {
+      if (!bug) return;
+      mergeSourceBug.value = bug;
+      mergeTargetId.value = '';
+      mergeSyncStatus.value = bug.status === '误报' || bug.status === '已关闭';
+      mergeAssignee.value = '';
+      mergeModalVisible.value = true;
+    }
+
+    function closeMergeBugModal() {
+      mergeModalVisible.value = false;
+      mergeSourceBug.value = null;
+      mergeTargetId.value = '';
+      isMergingBug.value = false;
+    }
+
+    async function submitMergeBug() {
+      if (!mergeSourceBug.value || !mergeTargetId.value) return;
+      isMergingBug.value = true;
+      try {
+        const payload = {
+          source_id: mergeSourceBug.value.id,
+          target_id: mergeTargetId.value,
+          sync_status: mergeSyncStatus.value,
+          assignee: mergeAssignee.value || undefined
+        };
+        const res = await fetch(`${apiBase}/api/bugs/merge`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          const data = await res.json();
+          showToast('同源合并成功', data.message || `缺陷 [${payload.source_id}] 已成功合并至 [${payload.target_id}]！`, 'success', 5000);
+          closeMergeBugModal();
+          await fetchBugs();
+          if (selectedBug.value) {
+            if (selectedBug.value.id === payload.source_id || selectedBug.value.id === payload.target_id) {
+              const refreshed = bugs.value.find(b => b.id === payload.target_id);
+              if (refreshed) selectedBug.value = refreshed;
+            }
+          }
+        } else {
+          showToast('合并失败', await res.text(), 'error');
+        }
+      } catch (err) {
+        showToast('合并请求异常', String(err), 'error');
+      } finally {
+        isMergingBug.value = false;
+      }
+    }
+
 
 
     function formatZenTaoUrl(zentaoId) {
@@ -4321,7 +4423,22 @@ export function usePlatformStore() {
       inspectLocalAppConfig,
       saveAppConfig,
       deleteAppConfig,
-      switchGlobalActiveApp
+      switchGlobalActiveApp,
+
+      // 同源缺陷合并治理
+      mergeModalVisible,
+      mergeSourceBug,
+      mergeTargetId,
+      mergeSyncStatus,
+      mergeAssignee,
+      isMergingBug,
+      mergeCandidateBugs,
+      selectedMergeTarget,
+      predictedMergeSeverity,
+      predictedAffectedModules,
+      openMergeBugModal,
+      closeMergeBugModal,
+      submitMergeBug
 
     };
 

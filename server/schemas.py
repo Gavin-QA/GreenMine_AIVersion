@@ -188,6 +188,8 @@ class BugResponse(BaseModel):
     first_seen: Optional[datetime.datetime] = Field(default=None, description="该缺陷首次被捕获的时间戳")
     last_seen: Optional[datetime.datetime] = Field(default=None, description="该缺陷最近一次被复现的时间戳")
     recurrence_history: Optional[List[Dict[str, Any]]] = Field(default_factory=list, description="历史复现时间轴轨迹 (保留最近复现历史)")
+    affected_modules: Optional[List[str]] = Field(default_factory=list, description="受影响的业务模块/UI路径列表")
+    merged_into: Optional[str] = Field(default=None, description="若已合并，记录合并归属的主缺陷编号")
 
     class Config:
         from_attributes = True
@@ -613,6 +615,25 @@ class BugDeleteResponse(BaseModel):
     message: str = Field(description="删除结果提示说明", examples=["缺陷记录已成功彻底物理删除"])
     bug_id: str = Field(description="被删除的缺陷全局唯一编号", examples=["BUG-20261030-001"])
     deleted_targets: List[str] = Field(default_factory=list, description="物理清理的目标存储载体列表", examples=[["database", "global_json", "report_dir"]])
+
+
+class BugMergeRequest(BaseModel):
+    """同源缺陷合并请求模型"""
+    source_id: str = Field(description="被合并的源缺陷编号 (如 BUG-20261125-008)")
+    target_id: str = Field(description="合并归属的目标主缺陷编号 (如 BUG-20261125-007)")
+    sync_status: bool = Field(default=True, description="是否继承源缺陷状态 (若源缺陷为误报/已关闭，主缺陷同步转为相同状态并继承关闭原因)")
+    assignee: Optional[str] = Field(default=None, description="合并后的主缺陷责任人 (默认保留主缺陷责任人)")
+
+
+class BugMergeResponse(BaseModel):
+    """同源缺陷合并响应模型"""
+    code: int = Field(default=200, description="状态码", examples=[200])
+    message: str = Field(description="合并操作结果说明")
+    source_id: str = Field(description="被合并的源缺陷编号")
+    target_id: str = Field(description="主缺陷编号")
+    total_occurrences: int = Field(description="合并后主缺陷累计复现频次")
+    affected_modules: List[str] = Field(default_factory=list, description="合并后涵盖的受影响业务模块列表")
+    status: str = Field(description="合并后主缺陷最终生命周期状态")
 
 
 class TaskActionResponse(BaseModel):

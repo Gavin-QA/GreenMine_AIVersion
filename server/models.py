@@ -143,6 +143,30 @@ class BugRecord(Base):
                 return []
         return []
 
+    @property
+    def affected_modules(self):
+        """解析 extra_data 中存储的受影响业务模块列表"""
+        if self.extra_data:
+            try:
+                import json
+                data = json.loads(self.extra_data)
+                return data.get("affected_modules", [])
+            except Exception:
+                return []
+        return []
+
+    @property
+    def merged_into(self):
+        """若已合并，解析 extra_data 中归属的主缺陷编号"""
+        if self.extra_data:
+            try:
+                import json
+                data = json.loads(self.extra_data)
+                return data.get("merged_into")
+            except Exception:
+                return None
+        return None
+
 
 class PerformanceMetric(Base):
     """全景性能时序监控数据表 (Chrome/Electron + DOM/WebRTC + UE5 伴生双核 + GPU)"""
