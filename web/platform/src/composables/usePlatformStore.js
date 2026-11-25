@@ -2357,45 +2357,58 @@ export function usePlatformStore() {
 
 
     function resetChartsData(list) {
-
       if (!domChart || !ueChart) return;
 
       chartTimes = list.map(m => parseMetricDate(m.timestamp).toLocaleTimeString());
-
       domData = list.map(m => m.dom_count);
-
       listenersData = list.map(m => m.listeners_count);
-
       jsHeapData = list.map(m => m.js_heap_mb);
 
-      ueCpuData = list.map(m => m.render_cpu_percent ?? m.ue_cpu_percent ?? 0);
+      // 智能探测当前任务是否包含全栈物理维度 (防历史轻量快照在未采集维度画 0 平死线拉扯坐标轴)
+      const hasCpu = list.some(m => (m.render_cpu_percent ?? m.ue_cpu_percent) != null && (m.render_cpu_percent ?? m.ue_cpu_percent) > 0);
+      const hasMem = list.some(m => (m.render_memory_mb ?? m.ue_memory_mb) != null && (m.render_memory_mb ?? m.ue_memory_mb) > 0);
+      const hasCommit = list.some(m => (m.render_commit_mb ?? m.ue_commit_mb) != null && (m.render_commit_mb ?? m.ue_commit_mb) > 0);
+      const hasFps = list.some(m => (m.render_fps ?? m.webrtc_fps) != null && (m.render_fps ?? m.webrtc_fps) > 0);
 
-      ueMemData = list.map(m => m.render_memory_mb ?? m.ue_memory_mb ?? 0);
-
-      ueCommitData = list.map(m => m.render_commit_mb ?? m.ue_commit_mb ?? 0);
-
-      webrtcFpsData = list.map(m => m.render_fps ?? m.webrtc_fps ?? 0);
-
-
+      ueCpuData = list.map(m => {
+        const val = m.render_cpu_percent ?? m.ue_cpu_percent;
+        return (val != null && val >= 0) ? val : (hasCpu ? 0 : null);
+      });
+      ueMemData = list.map(m => {
+        const val = m.render_memory_mb ?? m.ue_memory_mb;
+        return (val != null && val >= 0) ? val : (hasMem ? 0 : null);
+      });
+      ueCommitData = list.map(m => {
+        const val = m.render_commit_mb ?? m.ue_commit_mb;
+        return (val != null && val >= 0) ? val : (hasCommit ? 0 : null);
+      });
+      webrtcFpsData = list.map(m => {
+        const val = m.render_fps ?? m.webrtc_fps;
+        return (val != null && val >= 0) ? val : (hasFps ? 0 : null);
+      });
 
       domChart.setOption({
-
         xAxis: { data: chartTimes },
-
         series: [{ data: domData }, { data: listenersData }, { data: jsHeapData }]
-
       });
 
-
+      const isPartialOfflineSnapshot = (!hasCpu && !hasFps && !hasCommit && hasMem);
+      const meta = activeMonitorEngineMeta.value;
 
       ueChart.setOption({
-
+        title: {
+          text: meta.chartTitle,
+          subtext: isPartialOfflineSnapshot ? '📌 离线快照 (仅采集 RAM 物理内存，未挂载持续流探针)' : '',
+          subtextStyle: { color: '#f59e0b', fontSize: 11 }
+        },
         xAxis: { data: chartTimes },
-
-        series: [{ data: ueCpuData }, { data: ueMemData }, { data: ueCommitData }, { data: webrtcFpsData }]
-
+        series: [
+          { data: ueCpuData, connectNulls: true },
+          { data: ueMemData, connectNulls: true },
+          { data: ueCommitData, connectNulls: true },
+          { data: webrtcFpsData, connectNulls: true }
+        ]
       });
-
     }
 
 

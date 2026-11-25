@@ -125,15 +125,35 @@ def get_task_metrics(
     def _extract_timeline_memory_fields(item: Dict[str, Any]) -> Dict[str, Optional[float]]:
         comp_mem = item.get("companion_mem_mb")
         launcher_mem = item.get("launcher_mem_mb")
+        comp_priv = item.get("companion_commit_mb") or item.get("companion_private_mb")
+        launcher_priv = item.get("launcher_commit_mb") or item.get("launcher_private_mb")
+        comp_cpu = item.get("companion_cpu_percent") or item.get("ue_cpu_percent")
+        launcher_cpu = item.get("launcher_cpu_percent") or item.get("chrome_cpu_percent")
         host_load = item.get("host_load_percent")
+        host_commit = item.get("host_commit_load_percent")
+        gpu_use = item.get("gpu_usage_percent")
+        gpu_mem = item.get("gpu_memory_mb")
+        fps = item.get("webrtc_fps") or item.get("render_fps")
+
         comp_val = float(comp_mem) if comp_mem is not None and float(comp_mem) > 0 else None
         launcher_val = float(launcher_mem) if launcher_mem is not None and float(launcher_mem) > 0 else None
         render_mem = comp_val if comp_val is not None else launcher_val
-        host_val = float(host_load) if host_load is not None else None
+
+        comp_priv_val = float(comp_priv) if comp_priv is not None and float(comp_priv) > 0 else None
+        launcher_priv_val = float(launcher_priv) if launcher_priv is not None and float(launcher_priv) > 0 else None
+        render_commit = comp_priv_val if comp_priv_val is not None else launcher_priv_val
+
         return {
             "ue_memory_mb": render_mem,
+            "ue_commit_mb": render_commit,
+            "ue_cpu_percent": float(comp_cpu) if comp_cpu is not None else None,
             "chrome_memory_mb": launcher_val,
-            "host_ram_load_percent": host_val,
+            "chrome_cpu_percent": float(launcher_cpu) if launcher_cpu is not None else None,
+            "host_ram_load_percent": float(host_load) if host_load is not None else None,
+            "host_commit_load_percent": float(host_commit) if host_commit is not None else None,
+            "gpu_usage_percent": float(gpu_use) if gpu_use is not None else None,
+            "gpu_memory_mb": float(gpu_mem) if gpu_mem is not None else None,
+            "webrtc_fps": float(fps) if fps is not None else None,
         }
 
     needs_initial_backfill = (total_count == 0)
@@ -177,8 +197,15 @@ def get_task_metrics(
                                 canvas_count=item.get("canvas_count", 0),
                                 video_instances=item.get("video_count", 0),
                                 ue_memory_mb=mem_fields["ue_memory_mb"],
+                                ue_commit_mb=mem_fields["ue_commit_mb"],
+                                ue_cpu_percent=mem_fields["ue_cpu_percent"],
                                 chrome_memory_mb=mem_fields["chrome_memory_mb"],
+                                chrome_cpu_percent=mem_fields["chrome_cpu_percent"],
                                 host_ram_load_percent=mem_fields["host_ram_load_percent"],
+                                host_commit_load_percent=mem_fields["host_commit_load_percent"],
+                                gpu_usage_percent=mem_fields["gpu_usage_percent"],
+                                gpu_memory_mb=mem_fields["gpu_memory_mb"],
+                                webrtc_fps=mem_fields["webrtc_fps"],
                             )
                             db.add(pm)
                             new_records.append(pm)
@@ -196,13 +223,10 @@ def get_task_metrics(
                         if len(existing_rows) == len(timeline):
                             for row, item in zip(existing_rows, timeline):
                                 mem_fields = _extract_timeline_memory_fields(item)
-                                if mem_fields["ue_memory_mb"] is not None:
-                                    row.ue_memory_mb = mem_fields["ue_memory_mb"]
-                                    updated = True
-                                if mem_fields["chrome_memory_mb"] is not None:
-                                    row.chrome_memory_mb = mem_fields["chrome_memory_mb"]
-                                if mem_fields["host_ram_load_percent"] is not None:
-                                    row.host_ram_load_percent = mem_fields["host_ram_load_percent"]
+                                for f_name, f_val in mem_fields.items():
+                                    if f_val is not None:
+                                        setattr(row, f_name, f_val)
+                                        updated = True
                         else:
                             # 若点数存在差异，按时间戳最近邻对齐补刷
                             tl_pairs = [
@@ -214,13 +238,10 @@ def get_task_metrics(
                                 for row in existing_rows:
                                     row_ts = row.timestamp.timestamp() if row.timestamp else 0.0
                                     _, best_fields = min(tl_pairs, key=lambda pair: abs(pair[0] - row_ts))
-                                    if best_fields["ue_memory_mb"] is not None:
-                                        row.ue_memory_mb = best_fields["ue_memory_mb"]
-                                        updated = True
-                                    if best_fields["chrome_memory_mb"] is not None:
-                                        row.chrome_memory_mb = best_fields["chrome_memory_mb"]
-                                    if best_fields["host_ram_load_percent"] is not None:
-                                        row.host_ram_load_percent = best_fields["host_ram_load_percent"]
+                                    for f_name, f_val in best_fields.items():
+                                        if f_val is not None:
+                                            setattr(row, f_name, f_val)
+                                            updated = True
                         if updated:
                             db.commit()
 

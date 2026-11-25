@@ -41,6 +41,8 @@ def parse_args():
     parser.add_argument("--wait-ready", type=str, help="【智能视觉等待】指定自然语言条件，持续轮询截屏直到满足条件")
     parser.add_argument("--wait-timeout", type=float, default=60.0, help="智能视觉等待的最大超时时间(秒) (默认: 60.0)")
     parser.add_argument("--ignore-env-check", action="store_true", help="忽略 Launcher 客户端环境前置校验，即使环境不匹配也强制执行")
+    parser.add_argument("--no-perf", action="store_true", help="禁用 CLI 伴生全栈性能探针守护 (默认自动开启)")
+    parser.add_argument("--perf-interval", type=float, default=None, help="覆盖 CLI 性能探针采样心跳间隔(秒)")
     return parser.parse_args()
 
 
@@ -303,6 +305,14 @@ def main():
     logger = logger_manager.logger
     logger.name = "main"
 
+    # 应用性能探针 CLI 动态覆盖参数
+    if getattr(args, "no_perf", False):
+        settings.perf_monitor_enabled = False
+        logger.info("🛑 [CLI] 已由命令行参数 --no-perf 显式禁用性能监控探针")
+    elif getattr(args, "perf_interval", None) is not None and args.perf_interval > 0:
+        settings.perf_heartbeat_interval = float(args.perf_interval)
+        logger.info(f"⚙️ [CLI] 性能探针心跳间隔已动态设置为: {args.perf_interval}s")
+
     # 处理一键重置长期记忆指令 (--reset-memory / --clean-memory)
     if getattr(args, "reset_memory", False):
         from core.explorer_agent.page_map_builder import PageMapBuilder
@@ -325,6 +335,14 @@ def main():
     else:
         mode_name = f"YAML 用例 (共 {len(cases_to_run)} 个)"
     logger.info(f"🚀 初始化 Electron 视觉巡检引擎 | 模式: {mode_name}")
+
+    # 动态应用 CLI 全栈性能监控探针参数
+    if getattr(args, "no_perf", False):
+        settings.perf_monitor_enabled = False
+        logger.info("🛑 收到 --no-perf 参数，已禁用 CLI 伴生性能监控守护。")
+    if getattr(args, "perf_interval", None) is not None:
+        settings.perf_heartbeat_interval = float(args.perf_interval)
+        logger.info(f"⏱️ 性能采样心跳间隔重置为: {settings.perf_heartbeat_interval} 秒")
     
     # 0. 执行客户端前置环境准入巡检 (Pre-flight Environment Check)
     from utils.env_checker import check_launcher_environment

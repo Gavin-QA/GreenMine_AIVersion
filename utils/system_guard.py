@@ -14,14 +14,72 @@ import os
 import sys
 import ctypes
 import logging
+import subprocess
+import time
 from ctypes import wintypes
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Tuple
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 logger = logging.getLogger("utils.system_guard")
 
 
 class SystemMemoryGuard:
     """通用系统物理内存、虚拟提交量与伴生渲染引擎守护探针"""
+
+    _cached_procs: Dict[int, Any] = {}
+    _cached_gpu: Dict[str, Any] = {"time": 0.0, "data": {"gpu_usage_percent": None, "gpu_memory_mb": None}}
+
+    @classmethod
+    def get_process_cpu_percent(cls, pid: int) -> Optional[float]:
+        """获取指定 PID 的归一化 CPU 占用率 (0~100%)"""
+        if not pid or pid <= 0 or psutil is None:
+            return None
+        try:
+            if pid not in cls._cached_procs:
+                cls._cached_procs[pid] = psutil.Process(pid)
+                # 首次采样初始化基准
+                cls._cached_procs[pid].cpu_percent(interval=None)
+                return 0.0
+            proc = cls._cached_procs[pid]
+            if not proc.is_running():
+                cls._cached_procs.pop(pid, None)
+                return None
+            raw_cpu = proc.cpu_percent(interval=None)
+            logical_cores = psutil.cpu_count(logical=True) or 1
+            return round(raw_cpu / logical_cores, 1)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            cls._cached_procs.pop(pid, None)
+            return None
+        except Exception as e:
+            logger.debug(f"[SystemMemoryGuard] 采样 PID {pid} CPU 异常: {e}")
+            return None
+
+    @classmethod
+    def get_gpu_status(cls, cache_ttl: float = 1.0) -> Dict[str, Optional[float]]:
+        """获取独立显卡 (NVIDIA) 瞬时 GPU 3D 渲染核心负载率与显存已用 (MB)"""
+        now = time.time()
+        if now - cls._cached_gpu["time"] < cache_ttl:
+            return cls._cached_gpu["data"]
+
+        res = {"gpu_usage_percent": None, "gpu_memory_mb": None}
+        try:
+            cmd = ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits"]
+            sp = subprocess.run(cmd, capture_output=True, text=True, timeout=1.0)
+            if sp.returncode == 0 and sp.stdout:
+                line = sp.stdout.strip().split("\n")[0]
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) >= 2:
+                    res["gpu_usage_percent"] = float(parts[0])
+                    res["gpu_memory_mb"] = float(parts[1])
+        except Exception:
+            pass
+
+        cls._cached_gpu = {"time": now, "data": res}
+        return res
 
     class _MEMORYSTATUSEX(ctypes.Structure):
         _fields_ = [
@@ -139,6 +197,7 @@ class SystemMemoryGuard:
                 info["mem_mb"] = details["ws_mb"] if details["ws_mb"] > 0 else round(info.get("mem_kb", 0.0) / 1024.0, 2)
                 info["private_mb"] = details["private_mb"]
                 info["pagefile_mb"] = details["pagefile_mb"]
+                info["cpu_percent"] = cls.get_process_cpu_percent(pid)
             return info
         except Exception as e:
             logger.debug(f"[SystemMemoryGuard] 伴生进程 {target_name} 采集异常: {e}")
@@ -174,10 +233,22 @@ class SystemMemoryGuard:
 
     @classmethod
     def sample_all_memory(cls) -> Dict[str, Any]:
-        """一站式聚合采样宿主机、伴生引擎与启动器全景内存快照"""
+        """一站式聚合采样宿主机、伴生引擎与启动器全景内存与硬件指标快照"""
+        return cls.sample_all_metrics()
+
+    @classmethod
+    def sample_all_metrics(cls) -> Dict[str, Any]:
+        """一站式全栈物理指标采样 (RAM, Commit, CPU, GPU, Host)"""
         host = cls.get_host_memory_status()
         comp = cls.get_companion_process_info()
         launch = cls.get_launcher_process_info()
+        gpu = cls.get_gpu_status()
+
+        comp_pid = comp.get("pid") if comp else None
+        comp_cpu = cls.get_process_cpu_percent(comp_pid) if comp_pid else None
+
+        launch_pid = launch.get("pid") if launch else None
+        launch_cpu = cls.get_process_cpu_percent(launch_pid) if launch_pid else None
 
         return {
             "host_load_percent": host.get("load_percent", 0) if host.get("available") else 0,
@@ -185,12 +256,21 @@ class SystemMemoryGuard:
             "host_total_gb": host.get("total_gb", 0.0) if host.get("available") else 0.0,
             "host_commit_load_percent": host.get("commit_load_percent", 0),
             "host_commit_avail_gb": host.get("commit_avail_gb", 0.0),
+            # 伴生 3D 渲染引擎 (UE5 / 其他)
             "companion_name": comp.get("name") if comp else None,
-            "companion_pid": comp.get("pid") if comp else None,
+            "companion_pid": comp_pid,
             "companion_mem_mb": comp.get("mem_mb", 0.0) if comp else 0.0,
             "companion_private_mb": comp.get("private_mb", 0.0) if comp else 0.0,
+            "companion_commit_mb": comp.get("private_mb", 0.0) if comp else 0.0,
+            "companion_cpu_percent": comp_cpu,
+            # Electron 主启动器
             "launcher_name": launch.get("name") if launch else None,
-            "launcher_pid": launch.get("pid") if launch else None,
+            "launcher_pid": launch_pid,
             "launcher_mem_mb": launch.get("mem_mb", 0.0) if launch else 0.0,
             "launcher_private_mb": launch.get("private_mb", 0.0) if launch else 0.0,
+            "launcher_commit_mb": launch.get("private_mb", 0.0) if launch else 0.0,
+            "launcher_cpu_percent": launch_cpu,
+            # 独立显卡 GPU
+            "gpu_usage_percent": gpu.get("gpu_usage_percent"),
+            "gpu_memory_mb": gpu.get("gpu_memory_mb"),
         }

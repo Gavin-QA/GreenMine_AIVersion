@@ -227,11 +227,25 @@ def sync_all_task_runs(db: Session) -> int:
                 start_dt = datetime.datetime.fromtimestamp(f.stat().st_mtime)
 
             if not existing:
+                env_trigger = "disk_sync"
+                env_task_name = f"巡检执行报告 · {run_id}"
+                env_file = f / "env_info.json"
+                if env_file.exists():
+                    try:
+                        env_meta = json.loads(env_file.read_text(encoding="utf-8"))
+                        if env_meta.get("trigger_type"):
+                            env_trigger = env_meta["trigger_type"]
+                        if env_meta.get("task_name"):
+                            env_task_name = env_meta["task_name"]
+                    except Exception:
+                        pass
+
                 t_rec = TaskRun(
                     id=task_id,
-                    name=f"巡检执行报告 · {run_id}",
+                    name=env_task_name,
                     app_name=app_key,
                     mode=mode_val,
+                    trigger_type=env_trigger,
                     status="completed",
                     macro_objective=data.get("macro_objective") or "常规自动化巡检与探索",
                     run_dir=rel_p,

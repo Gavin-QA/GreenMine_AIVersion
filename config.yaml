@@ -183,6 +183,12 @@ explorer:
   step_timeout: 300           # Worker 单步操作最大超时保护(秒)，超时强杀僵死弹窗/进程并安全冷重启
   oom_kill_enabled: false     # 看门狗是否因内存高负荷主动强杀(默认关闭，杜绝误杀，程序真死锁超时才熔断)
 
+performance_monitor:
+  enabled: true               # CLI 运行是否伴生全栈性能监控探针 (默认 true，保障离线与平台时序大屏无缝平齐)
+  heartbeat_interval: 5.0     # 后台静默采样心跳间隔 (秒，设为 0 则仅在用例步骤操作触发)
+  record_gpu: true            # 是否采集 NVIDIA GPU 3D核心负载与专有显存
+  max_points: 3000            # 单次测试时序轨迹最大保留打点数
+
 llm:
   provider: "openai" # 使用 OpenAI 兼容模式
   api_key: ""        # 请在 .env 文件中配置 LLM_API_KEY，此处留空以防泄露

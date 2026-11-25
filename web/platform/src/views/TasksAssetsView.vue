@@ -117,6 +117,10 @@
                           style="background: rgba(34, 199, 216, 0.15); color: #22c7d8; border: 1px solid rgba(34, 199, 216, 0.3); font-weight: 600; padding: 2px 8px; font-size: 11px; white-space: nowrap;">
                           ⏱️ 计划排程
                         </span>
+                        <span v-else-if="t.trigger_type === 'disk_sync'" class="badge"
+                          style="background: rgba(148, 163, 184, 0.12); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.25); font-weight: 600; padding: 2px 8px; font-size: 11px; white-space: nowrap;">
+                          💾 磁盘同步
+                        </span>
                         <span v-else class="badge"
                           style="background: rgba(160, 174, 192, 0.15); color: #cbd5e0; border: 1px solid rgba(160, 174, 192, 0.25); font-weight: 600; padding: 2px 8px; font-size: 11px; white-space: nowrap;">
                           ⚡ 手动创建

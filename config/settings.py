@@ -131,6 +131,13 @@ class Settings:
         self.step_timeout: float = float(os.getenv("STEP_TIMEOUT") or explorer_cfg.get("step_timeout", 90.0))
         self.oom_kill_enabled: bool = os.getenv("OOM_KILL_ENABLED", "false").lower() == "true" if os.getenv("OOM_KILL_ENABLED") else bool(explorer_cfg.get("oom_kill_enabled", False))
 
+        # 7.1 全景性能监控与 CLI 探针配置
+        perf_cfg = self._yaml_config.get("performance_monitor", {})
+        self.perf_monitor_enabled: bool = os.getenv("PERF_MONITOR_ENABLED", "true").lower() == "true" if os.getenv("PERF_MONITOR_ENABLED") else bool(perf_cfg.get("enabled", True))
+        self.perf_heartbeat_interval: float = float(os.getenv("PERF_HEARTBEAT_INTERVAL") or perf_cfg.get("heartbeat_interval", 5.0))
+        self.perf_record_gpu: bool = os.getenv("PERF_RECORD_GPU", "true").lower() == "true" if os.getenv("PERF_RECORD_GPU") else bool(perf_cfg.get("record_gpu", True))
+        self.perf_max_points: int = int(os.getenv("PERF_MAX_POINTS") or perf_cfg.get("max_points", 3000))
+
         # 8. 日志与报告配置
         self.log_level: str = os.getenv("LOG_LEVEL", "INFO")
         self.log_to_console: bool = os.getenv("LOG_TO_CONSOLE", "true").lower() == "true"
