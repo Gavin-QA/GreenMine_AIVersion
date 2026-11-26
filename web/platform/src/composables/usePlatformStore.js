@@ -1593,23 +1593,23 @@ export function usePlatformStore() {
       // 安全防线 1: 若任务包含已提禅道或较多 Bug，提供醒目预警
       let force = false;
       const bugCount = task.bugs_count || 0;
-      let promptMsg = `确定要彻底删除任务【${task.name}】(${task.id}) 吗？\n\n⚠️ 将同时从数据库中注销，并彻底物理清理磁盘产物目录！`;
+      let promptMsg = `确定要从平台注销任务【${task.name}】(${task.id}) 吗？\n\nℹ️ 默认仅移除数据库任务记录，本地磁盘原始日志与截图证据将安全保留。`;
 
       if (bugCount > 0) {
-        promptMsg += `\n\n🚨 注意：该任务关联了 ${bugCount} 条缺陷记录！若其中已有提交至禅道的缺陷，已提交缺陷将予以保留，其余本地草稿证据将被物理删除。`;
+        promptMsg += `\n\n🚨 注意：该任务关联了 ${bugCount} 条缺陷记录！若其中已有提交至禅道的缺陷，已提交缺陷将予以保留。`;
       }
 
       if (!await showConfirm({
-        title: '彻底删除任务',
+        title: '注销任务记录',
         message: promptMsg,
         danger: true,
-        confirmText: '彻底删除',
+        confirmText: '确认注销',
         icon: '🗑️'
       })) return;
 
       deletingTaskId.value = task.id;
       try {
-        let url = `${apiBase}/api/tasks/${task.id}?cleanup_disk=true`;
+        let url = `${apiBase}/api/tasks/${task.id}?cleanup_disk=false`;
         let res = await fetch(url, { method: 'DELETE' });
 
         if (res.status === 409) {

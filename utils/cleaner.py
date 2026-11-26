@@ -400,8 +400,23 @@ def clean_temp_screenshots(
                 _record_file(run_id, run_root, display_name, file_sz)
                 return
 
-            archived_ok = has_db_archive
+            archived_ok = False
             archived_dest = verified_db_archives.get(rel_key)
+            if archived_dest:
+                from utils.evidence_index import compute_file_sha256
+                arch_p = Path(archived_dest)
+                try:
+                    if arch_p.exists() and arch_p.is_file() and arch_p.stat().st_size == file_sz:
+                        if compute_file_sha256(arch_p) == compute_file_sha256(shot):
+                            archived_ok = True
+                except Exception:
+                    archived_ok = False
+                if not archived_ok and db_session is not None:
+                    from server.models import EvidenceRecord
+                    ev_bad = db_session.query(EvidenceRecord).filter(EvidenceRecord.local_path == rel_key).first()
+                    if ev_bad:
+                        ev_bad.archive_verified = False
+
             if not archived_ok and resolved_archive_root:
                 from utils.evidence_index import verify_or_create_archive
                 archived_ok, archived_dest = verify_or_create_archive(shot, archive_root=resolved_archive_root, run_id=run_id)

@@ -244,33 +244,58 @@ def stop_task_execution(
     return {"code": 200, "message": "任务已安全终止并归档", "task_id": task_id}
 
 
-def _async_cleanup_disk_and_hub(target_dir_str: Optional[str]):
-    """后台异步抹除物理磁盘产物，彻底消除 HTTP 阻塞（不再重建静态门户 index.html）"""
+def _async_cleanup_disk_and_hub(target_dir_str: Optional[str], force_delete_unarchived: bool = False):
+    """后台异步清理物理磁盘产物（删除前强制执行归档校验；未配置归档或校验失败时保留原件）"""
     import shutil
     from utils.paths import RUNS_DIR
-    if target_dir_str:
-        try:
-            p = Path(target_dir_str).resolve()
-            if RUNS_DIR.resolve() in p.parents:
-                shutil.rmtree(p, ignore_errors=True)
-                logger.info(f"🗑️ [TaskDelete-Async] 物理磁盘产物已异步抹除完毕: {p}")
-            else:
-                logger.warning(f"⚠️ [TaskDelete-Async] 目录 {p} 不在 reports/runs/ 围栏内，跳过清理以防误伤！")
-        except Exception as e:
-            logger.error(f"后台异步删除物理磁盘产物失败: {e}")
+    if not target_dir_str:
+        return
+    try:
+        p = Path(target_dir_str).resolve()
+        if RUNS_DIR.resolve() not in p.parents:
+            logger.warning(f"⚠️ [TaskDelete-Async] 目录 {p} 不在 reports/runs/ 围栏内，跳过清理以防误伤！")
+            return
+        if not p.exists():
+            return
+
+        if not force_delete_unarchived:
+            raw_arch = os.environ.get("EVIDENCE_ARCHIVE_DIR", "").strip()
+            if not raw_arch:
+                try:
+                    from config.settings import settings
+                    raw_arch = str(getattr(settings, "evidence_archive_dir", "") or "").strip()
+                except Exception:
+                    raw_arch = ""
+            if not raw_arch:
+                logger.warning(f"🛡️ [TaskDelete-Guard] 未配置归档目录且未开启 force_delete_unarchived，保留物理目录证据: {p}")
+                return
+            from utils.evidence_index import verify_or_create_archive
+            arch_root = Path(raw_arch)
+            for item in p.rglob("*"):
+                if item.is_file():
+                    ok, _ = verify_or_create_archive(item, archive_root=arch_root, run_id=p.name)
+                    if not ok:
+                        logger.warning(f"🛡️ [TaskDelete-Guard] 文件归档校验失败 ({item.name})，中止删除并保留目录: {p}")
+                        return
+
+        shutil.rmtree(p, ignore_errors=True)
+        logger.info(f"🗑️ [TaskDelete-Async] 物理磁盘产物已校验归档并安全清理: {p}")
+    except Exception as e:
+        logger.error(f"后台异步删除物理磁盘产物失败: {e}")
 
 
 @router.delete(
     "/api/tasks/{task_id}",
     response_model=TaskDeleteResponse,
     tags=["2. 巡检任务生命周期调度"],
-    summary="安全级联删除指定任务及物理产物",
-    description="从数据库与物理磁盘彻底清理指定任务。若任务正在运行则禁止删除；若包含已提交禅道的有效缺陷，提供保护校验。",
+    summary="安全注销指定任务（默认仅删数据库记录，保留磁盘原始证据）",
+    description="默认仅删除数据库任务记录；若显式传入 cleanup_disk=true，需先确认存在可靠归档副本（或显式 force_delete_unarchived=true）才会清理磁盘文件。",
 )
 def delete_task_run(
     task_id: str = FastPath(..., description="待删除的任务全局识别码"),
     force: bool = Query(default=False, description="是否强制删除（忽略缺陷保护警报）"),
-    cleanup_disk: bool = Query(default=True, description="是否级联清理磁盘物理运行目录 (reports/runs/<app>/<run_id>)"),
+    cleanup_disk: bool = Query(default=False, description="是否同时清理磁盘物理运行目录（默认 False，保留原始证据）"),
+    force_delete_unarchived: bool = Query(default=False, description="显式强制删除未归档的磁盘文件"),
     background_tasks: BackgroundTasks = None,
     db: Session = Depends(get_db),
 ):
@@ -346,17 +371,22 @@ def delete_task_run(
     db.delete(task)
     db.commit()
 
-    # 7. 将耗时的磁盘小文件树抹除与大盘全量扫描交由后台任务异步执行，使 HTTP 接口在 20ms 内即时返回
-    target_dir_str = str(target_dir.resolve()) if (target_dir and target_dir.exists()) else None
-    if background_tasks:
-        background_tasks.add_task(_async_cleanup_disk_and_hub, target_dir_str)
-    else:
-        import threading
-        threading.Thread(target=_async_cleanup_disk_and_hub, args=(target_dir_str,), daemon=True).start()
+    # 7. 将耗时的磁盘清理（需先过归档校验）交由后台任务异步执行
+    target_dir_str = str(target_dir.resolve()) if (cleanup_disk and target_dir and target_dir.exists()) else None
+    if target_dir_str:
+        if background_tasks:
+            background_tasks.add_task(_async_cleanup_disk_and_hub, target_dir_str, force_delete_unarchived)
+        else:
+            import threading
+            threading.Thread(
+                target=_async_cleanup_disk_and_hub,
+                args=(target_dir_str, force_delete_unarchived),
+                daemon=True,
+            ).start()
 
     return {
         "code": 200,
-        "message": "任务记录已安全注销，磁盘产物与大盘已转入后台极速抹除",
+        "message": "任务记录已安全注销" + ("（磁盘清理已按归档守卫校验执行）" if target_dir_str else "（本地磁盘原始证据已保留）"),
         "task_id": task_id,
         "deleted_disk_path": target_dir_str,
         "cleaned_bugs_count": len(associated_bugs),
@@ -573,9 +603,10 @@ def get_apps_run_stats(db: Session = Depends(get_db)):
     )
     completed_by_app = {str(a or "").lower(): int(c or 0) for a, c in completed_rows}
 
-    # 2. 全量缺陷聚合 (不分页，按应用统计总缺陷与激活缺陷)
+    # 2. 全量去重缺陷聚合 (排除已合并的子记录，返回独立去重缺陷数与累计复现次数)
     bug_total_rows = (
-        db.query(BugRecord.app_name, func.count(BugRecord.id))
+        db.query(BugRecord.app_name, func.count(BugRecord.id), func.coalesce(func.sum(BugRecord.occurrences), 0))
+        .filter(BugRecord.status != "已合并")
         .group_by(BugRecord.app_name)
         .all()
     )
@@ -585,7 +616,8 @@ def get_apps_run_stats(db: Session = Depends(get_db)):
         .group_by(BugRecord.app_name)
         .all()
     )
-    bugs_by_app = {str(a or "").lower(): int(c or 0) for a, c in bug_total_rows}
+    bugs_by_app = {str(a or "").lower(): int(c or 0) for a, c, _ in bug_total_rows}
+    occ_by_app = {str(a or "").lower(): int(occ or 0) for a, _, occ in bug_total_rows}
     active_bugs_by_app = {str(a or "").lower(): int(c or 0) for a, c in bug_active_rows}
 
     # 3. 整合配置中的矿山显示名称
@@ -613,6 +645,7 @@ def get_apps_run_stats(db: Session = Depends(get_db)):
                 "total_steps": 0,
                 "bugs_count": 0,
                 "active_bugs_count": 0,
+                "total_occurrences": 0,
             }
         return app_stats_map[k]
 
@@ -628,6 +661,7 @@ def get_apps_run_stats(db: Session = Depends(get_db)):
     for app_key, b_cnt in bugs_by_app.items():
         item = _ensure_app(app_key)
         item["bugs_count"] = b_cnt
+        item["total_occurrences"] = occ_by_app.get(item["app_name"], 0)
 
     for app_key, ab_cnt in active_bugs_by_app.items():
         item = _ensure_app(app_key)
@@ -666,6 +700,8 @@ def generate_single_task_report(
     task = db.query(TaskRun).filter(TaskRun.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail=f"未找到任务记录: {task_id}")
+    if task.status in ("running", "pending"):
+        raise HTTPException(status_code=409, detail=f"任务当前处于 {task.status} 状态，请等待任务执行结束后再生成报告")
 
     target_dir = None
     if task.run_dir:
@@ -730,6 +766,8 @@ def get_task_evidences(
     task = db.query(TaskRun).filter(TaskRun.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail=f"未找到任务记录: {task_id}")
+    if task.status in ("running", "pending"):
+        raise HTTPException(status_code=409, detail=f"任务当前处于 {task.status} 状态，请等待任务执行结束后再生成报告")
 
     ev_rows = db.query(EvidenceRecord).filter(EvidenceRecord.task_id == task_id).all()
     steps_count = db.query(StepRecord).filter(StepRecord.task_id == task_id).count()
