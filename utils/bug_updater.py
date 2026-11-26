@@ -121,13 +121,6 @@ def update_bug_record(data: Dict[str, Any]) -> Dict[str, Any]:
                     updated_targets.append(f"{run_dir.name}/bugs/{run_bug_file.name}")
                 except Exception as e:
                     logger.warning(f"更新运行目录 Bug 文件异常 ({run_bug_file}): {e}")
-            if run_updated:
-                try:
-                    from utils.report_generator import ReportGenerator
-                    ReportGenerator(run_dir).generate_html(disable_push=True, update_hub=False)
-                    updated_targets.append(f"{run_dir.name}/report.html")
-                except Exception as rge:
-                    logger.debug(f"重新渲染 {run_dir.name}/report.html 跳过: {rge}")
 
     # 3. 同步持久化至 SQLite/MySQL 平台数据库
     try:
@@ -206,13 +199,6 @@ def delete_bug_record(bug_id: str) -> Dict[str, Any]:
                     run_deleted = True
                 except Exception as e:
                     logger.warning(f"删除运行目录 Bug 文件异常 ({run_bug_file}): {e}")
-            if run_deleted:
-                try:
-                    from utils.report_generator import ReportGenerator
-                    ReportGenerator(run_dir).generate_html(disable_push=True, update_hub=False)
-                    deleted_targets.append(f"{run_dir.name}/report.html")
-                except Exception as rge:
-                    logger.debug(f"删除缺陷后重新渲染 {run_dir.name}/report.html 跳过: {rge}")
 
     # 3. 从数据库中彻底删除记录
     try:

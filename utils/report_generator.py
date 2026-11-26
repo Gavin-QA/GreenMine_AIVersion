@@ -1,6 +1,6 @@
 """
 ==============================================================================
-utils/report_generator.py —— 自动化测试与自主探索高颜值视觉报告生成引擎
+utils/report_generator.py —— 自动化测试与自主探索视觉报告生成引擎
 ==============================================================================
 
 职责：
@@ -794,7 +794,7 @@ class ReportGenerator:
             page_coverage_rate_str=page_coverage_rate_str,
         )
         out.write_text(html_content, encoding="utf-8")
-        logger.info(f"🎉 高颜值离线交互式报告已生成: {out}")
+        logger.info(f"🎉 离线交互式报告已生成: {out}")
 
         # 同步生成并落盘一份全量 summary.json，保全执行指标与 KPI
         try:
@@ -916,7 +916,7 @@ class ReportGenerator:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Electron AI Vision 高颜值执行报告生成引擎")
+    parser = argparse.ArgumentParser(description="Electron AI Vision 自动化测试执行报告生成引擎")
     parser.add_argument("--run", type=str, help="指定要生成报告的运行目录名 (如 explore_20260928_182632)")
     parser.add_argument("--latest", action="store_true", help="自动对最新的运行目录生成报告")
     parser.add_argument("--no-push", action="store_true", help="禁用生成报告时的飞书群通知推送")

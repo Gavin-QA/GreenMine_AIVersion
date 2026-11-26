@@ -94,25 +94,12 @@ class ReportHub:
         for d in all_dirs:
             report_file = d / "report.html"
             generator = ReportGenerator(d)
-            should_rebuild = not report_file.exists()
-            if not should_rebuild:
-                try:
-                    rep_mtime = report_file.stat().st_mtime
-                    # 检查该 run 目录下的 bugs/*.json 是否有更新
-                    bugs_dir = d / "bugs"
-                    if bugs_dir.exists():
-                        for bf in bugs_dir.glob("*.json"):
-                            if bf.stat().st_mtime > rep_mtime:
-                                should_rebuild = True
-                                break
-                except Exception:
-                    pass
-
-            if should_rebuild:
+            # 仅当 report.html 物理缺失时才进行兜底补救生成，坚决杜绝因缺陷数据更新而引发全量历史报告级联重构
+            if not report_file.exists():
                 try:
                     generator.generate_html(disable_push=True, update_hub=False)
                 except Exception as e:
-                    logger.warning(f"为 {d.name} 渲染 report.html 失败: {e}")
+                    logger.warning(f"为 {d.name} 补救生成 report.html 失败: {e}")
 
             try:
                 data = generator.parse_run_data()
@@ -586,16 +573,6 @@ class ReportHub:
                         resp_data = update_bug_record(data)
 
                         if resp_data.get("success"):
-                            bug_id = data.get("bug_id")
-                            # 自动刷新受影响运行目录的 report.html
-                            for run_dir in get_all_run_folders():
-                                run_bug_file = run_dir / "bugs" / f"{bug_id}.json"
-                                if run_bug_file.exists():
-                                    try:
-                                        ReportGenerator(run_dir).generate_html(disable_push=True, update_hub=False)
-                                    except Exception as ge:
-                                        logger.warning(f"刷新 {run_dir.name}/report.html 异常: {ge}")
-
                             # 异步防抖重构静态大盘与 runs_data.js，立即返回 HTTP 响应，毫秒级响应
                             hub_instance.trigger_async_rebuild(delay=1.0)
                         else:
