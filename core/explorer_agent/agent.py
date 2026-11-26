@@ -9,11 +9,14 @@ core/explorer_agent/agent.py —— 自主探索总司令部 (ExplorerAgent Orch
 
 from __future__ import annotations
 
+import datetime
 import json
 import logging
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from config import settings
 
 from core.browser.driver import ElectronDriver
 from core.bug_reporter import BugReporter
@@ -124,149 +127,155 @@ class ExplorerAgent:
         # =====================================================================
         # 核心主循环：统帅规划 (Planner) -> 单兵执行 (Worker)
         # =====================================================================
-        while steps_taken < max_steps:
-            elapsed_mins = (time.time() - start_time) / 60.0
-            if elapsed_mins >= max_time_mins:
-                logger.info(f"\n⏳ 达到最大探索时间限制 ({max_time_mins} 分钟)，停止探索。")
-                break
+        is_fused = False
+        try:
+            while steps_taken < max_steps:
+                elapsed_mins = (time.time() - start_time) / 60.0
+                if elapsed_mins >= max_time_mins:
+                    logger.info(f"\n⏳ 达到最大探索时间限制 ({max_time_mins} 分钟)，停止探索。")
+                    break
 
-            # 1. 统帅规划阶段 (Planner Phase)
-            planner_steps += 1
-            plan_res = self.planner.plan_next_task(
-                macro_objective=objective,
-                global_history=global_history,
-                context=context,
-                page_tree=self.page_tree,
-                reexplore_module=reexplore_module,
-                container_stack=self.container_stack,
-                is_panel_hidden=self.is_panel_hidden,
-                mailing_dialog_open=self.mailing_dialog_open,
-                steps_taken=steps_taken,
-                max_steps=max_steps,
-                current_path=self.current_path,
-                planner_step=planner_steps
-            )
-
-            # 熔断或致命异常退出
-            if plan_res is None:
-                logger.warning("🚨 Planner 熔断退出，中止后续探索。")
-                break
-
-            # 重试请求
-            if plan_res.get("retry"):
-                continue
-
-            # 智能提前完工
-            if plan_res.get("early_stop"):
-                break
-
-            sub_objective = plan_res["sub_objective"]
-            budget = plan_res["budget"]
-
-            # 2. 单兵战术执行阶段 (Worker Phase)
-            worker_res = self.worker.run_sub_task(
-                sub_objective=sub_objective,
-                budget=budget,
-                context=context,
-                global_history=global_history,
-                page_tree=self.page_tree,
-                reexplore_module=reexplore_module,
-                container_stack=self.container_stack,
-                is_panel_hidden=self.is_panel_hidden,
-                mailing_dialog_open=self.mailing_dialog_open,
-                last_l2_route=self.last_l2_route,
-                start_step=steps_taken,
-                max_steps=max_steps,
-                current_path=self.current_path,
-                active_tab=self.active_tab
-            )
-
-            # 3. 汇总与状态机同步
-            steps_taken += worker_res["steps_used"]
-            trajectory.extend(worker_res["trajectory"])
-            self.container_stack = worker_res["container_stack"]
-            self.is_panel_hidden = worker_res["is_panel_hidden"]
-            self.mailing_dialog_open = worker_res["mailing_dialog_open"]
-            self.last_l2_route = worker_res["last_l2_route"]
-            self.active_tab = worker_res.get("active_tab", self.active_tab)
-
-            # 3.1 看门狗超时死锁逃逸与陷阱跳过判定 (Sub-Objective Skip & Memory Sync)
-            if worker_res.get("stuck_deadlock"):
-                deadlock_reason = worker_res.get("deadlock_reason", "单步操作超时死锁")
-                logger.critical(
-                    f"\n{'='*70}\n"
-                    f"⏭️ [Planner Skip] 战略放弃卡死子目标: '{sub_objective}'\n"
-                    f"   原因: {deadlock_reason}\n"
-                    f"   动作: 启动器已全自动冷重启完成解冻，当前子任务作为已知陷阱记录入全局记忆，直接向下规划！\n"
-                    f"{'='*70}"
+                # 1. 统帅规划阶段 (Planner Phase)
+                planner_steps += 1
+                plan_res = self.planner.plan_next_task(
+                    macro_objective=objective,
+                    global_history=global_history,
+                    context=context,
+                    page_tree=self.page_tree,
+                    reexplore_module=reexplore_module,
+                    container_stack=self.container_stack,
+                    is_panel_hidden=self.is_panel_hidden,
+                    mailing_dialog_open=self.mailing_dialog_open,
+                    steps_taken=steps_taken,
+                    max_steps=max_steps,
+                    current_path=self.current_path,
+                    planner_step=planner_steps
                 )
-                global_history.append(f"子目标: '{sub_objective}' (因'{deadlock_reason}'触发安全冷重启，已跳过此陷阱)")
-                self._save_checkpoint(global_history)
-                stuck_task_count = 0
-                last_sub_objective = None
-                continue
 
-            # 4. 极端卡死与死锁逃逸：若连续派发同一子任务且 Worker 进展极小(<=1步)，说明界面已卡死无解
-            if last_sub_objective == sub_objective and worker_res.get("steps_used", 0) <= 1:
-                stuck_task_count += 1
-            else:
-                stuck_task_count = 0
-            last_sub_objective = sub_objective
+                # 熔断或致命异常退出
+                if plan_res is None:
+                    logger.warning("🚨 Planner 熔断退出，中止后续探索。")
+                    is_fused = True
+                    break
 
-            if stuck_task_count >= 3:
-                logger.warning(f"🚨 [Deadlock Escape] 检测到连续 {stuck_task_count} 次陷入死循环卡住不动 ('{sub_objective}')！")
-                logger.warning("🔄 [Launcher Restart] 触发保护机制：安全关闭当前启动器，冷重启应用底座以彻底恢复干净现场...")
-                try:
-                    self.driver.restart_app()
-                    self.container_stack.clear()
-                    self.is_panel_hidden = False
-                    self.mailing_dialog_open = False
-                    stuck_task_count = 0
-                    time.sleep(3)
+                # 重试请求
+                if plan_res.get("retry"):
                     continue
-                except Exception as e_restart:
-                    logger.error(f"❌ 重启启动器失败: {e_restart}")
 
-            # 记录历史记忆
-            global_history.append(f"执行子目标: '{sub_objective}' (完成)")
+                # 智能提前完工
+                if plan_res.get("early_stop"):
+                    break
 
-            # 定期保存检查点
-            self._save_checkpoint(global_history)
+                sub_objective = plan_res["sub_objective"]
+                budget = plan_res["budget"]
 
-            # 每 4 轮战略规划周期执行一次静默显存/内存泄漏哨兵巡检
-            if not memory_leak_reported and planner_steps % 4 == 0 and hasattr(self.driver, "check_memory_leak"):
-                try:
-                    passed_mem, summary_mem, _ = self.driver.check_memory_leak(
-                        label=f"planner_round_{planner_steps}",
-                        trigger_gc=True
+                # 2. 单兵战术执行阶段 (Worker Phase)
+                worker_res = self.worker.run_sub_task(
+                    sub_objective=sub_objective,
+                    budget=budget,
+                    context=context,
+                    global_history=global_history,
+                    page_tree=self.page_tree,
+                    reexplore_module=reexplore_module,
+                    container_stack=self.container_stack,
+                    is_panel_hidden=self.is_panel_hidden,
+                    mailing_dialog_open=self.mailing_dialog_open,
+                    last_l2_route=self.last_l2_route,
+                    start_step=steps_taken,
+                    max_steps=max_steps,
+                    current_path=self.current_path,
+                    active_tab=self.active_tab
+                )
+
+                # 3. 汇总与状态机同步
+                steps_taken += worker_res["steps_used"]
+                trajectory.extend(worker_res["trajectory"])
+                self.container_stack = worker_res["container_stack"]
+                self.is_panel_hidden = worker_res["is_panel_hidden"]
+                self.mailing_dialog_open = worker_res["mailing_dialog_open"]
+                self.last_l2_route = worker_res["last_l2_route"]
+                self.active_tab = worker_res.get("active_tab", self.active_tab)
+
+                # 3.1 看门狗超时死锁逃逸与陷阱跳过判定 (Sub-Objective Skip & Memory Sync)
+                if worker_res.get("stuck_deadlock"):
+                    deadlock_reason = worker_res.get("deadlock_reason", "单步操作超时死锁")
+                    logger.critical(
+                        f"\n{'='*70}\n"
+                        f"⏭️ [Planner Skip] 战略放弃卡死子目标: '{sub_objective}'\n"
+                        f"   原因: {deadlock_reason}\n"
+                        f"   动作: 启动器已全自动冷重启完成解冻，当前子任务作为已知陷阱记录入全局记忆，直接向下规划！\n"
+                        f"{'='*70}"
                     )
-                    if not passed_mem:
-                        memory_leak_reported = True
-                        leak_img = self.explore_dir / f"memory_leak_round_{planner_steps}.png"
-                        try:
-                            self.driver.capture_screenshot(str(leak_img))
-                        except Exception:
-                            leak_img = None
-                        curr_scope = " -> ".join(self.last_l2_route) if self.last_l2_route else "全局多页面长航巡检"
-                        self.bug_reporter.report_bug(
-                            run_id=self.run_id,
-                            title=f"[{self.run_id}] 长航探索捕获前端内存/显存资源泄漏 ({curr_scope})",
-                            step_prompt=f"[MEMORY_LEAK_CHECK] 第 {planner_steps} 轮战略巡检内存水位核验",
-                            actual_result=summary_mem,
-                            crash_image_path=str(leak_img) if leak_img and Path(leak_img).exists() else None,
-                            action_type="MEMORY_LEAK_CHECK",
-                            target_element=curr_scope,
-                            global_step=steps_taken,
-                            severity="High",
-                            ui_path=curr_scope
+                    global_history.append(f"子目标: '{sub_objective}' (因'{deadlock_reason}'触发安全冷重启，已跳过此陷阱)")
+                    self._save_checkpoint(global_history)
+                    stuck_task_count = 0
+                    last_sub_objective = None
+                    continue
+
+                # 4. 极端卡死与死锁逃逸：若连续派发同一子任务且 Worker 进展极小(<=1步)，说明界面已卡死无解
+                if last_sub_objective == sub_objective and worker_res.get("steps_used", 0) <= 1:
+                    stuck_task_count += 1
+                else:
+                    stuck_task_count = 0
+                last_sub_objective = sub_objective
+
+                if stuck_task_count >= 3:
+                    logger.warning(f"🚨 [Deadlock Escape] 检测到连续 {stuck_task_count} 次陷入死循环卡住不动 ('{sub_objective}')！")
+                    logger.warning("🔄 [Launcher Restart] 触发保护机制：安全关闭当前启动器，冷重启应用底座以彻底恢复干净现场...")
+                    try:
+                        self.driver.restart_app()
+                        self.container_stack.clear()
+                        self.is_panel_hidden = False
+                        self.mailing_dialog_open = False
+                        stuck_task_count = 0
+                        time.sleep(3)
+                        continue
+                    except Exception as e_restart:
+                        logger.error(f"❌ 重启启动器失败: {e_restart}")
+
+                # 记录历史记忆
+                global_history.append(f"执行子目标: '{sub_objective}' (完成)")
+
+                # 定期保存检查点
+                self._save_checkpoint(global_history)
+
+                # 每 4 轮战略规划周期执行一次静默显存/内存泄漏哨兵巡检
+                if not memory_leak_reported and planner_steps % 4 == 0 and hasattr(self.driver, "check_memory_leak"):
+                    try:
+                        passed_mem, summary_mem, _ = self.driver.check_memory_leak(
+                            label=f"planner_round_{planner_steps}",
+                            trigger_gc=True
                         )
-                except Exception as e_mem_chk:
-                    logger.debug(f"[MemoryProbe] 周期内存巡检异常忽略: {e_mem_chk}")
+                        if not passed_mem:
+                            memory_leak_reported = True
+                            leak_img = self.explore_dir / f"memory_leak_round_{planner_steps}.png"
+                            try:
+                                self.driver.capture_screenshot(str(leak_img))
+                            except Exception:
+                                leak_img = None
+                            curr_scope = " -> ".join(self.last_l2_route) if self.last_l2_route else "全局多页面长航巡检"
+                            self.bug_reporter.report_bug(
+                                run_id=self.run_id,
+                                title=f"[{self.run_id}] 长航探索捕获前端内存/显存资源泄漏 ({curr_scope})",
+                                step_prompt=f"[MEMORY_LEAK_CHECK] 第 {planner_steps} 轮战略巡检内存水位核验",
+                                actual_result=summary_mem,
+                                crash_image_path=str(leak_img) if leak_img and Path(leak_img).exists() else None,
+                                action_type="MEMORY_LEAK_CHECK",
+                                target_element=curr_scope,
+                                global_step=steps_taken,
+                                severity="High",
+                                ui_path=curr_scope
+                            )
+                    except Exception as e_mem_chk:
+                        logger.debug(f"[MemoryProbe] 周期内存巡检异常忽略: {e_mem_chk}")
+        except Exception as e_main_loop:
+            logger.error(f"❌ 探索主循环发生未捕获异常: {e_main_loop}")
+            is_fused = True
 
         # =====================================================================
-        # 收尾：用例固化、产物归档与可视化报告生成
+        # 收尾：用例固化、产物归档与可视化报告生成 (带熔断与隔离保护)
         # =====================================================================
-        self._finish_exploration(trajectory, start_time, steps_taken, planner_steps, max_steps)
+        self._finish_exploration(trajectory, start_time, steps_taken, planner_steps, max_steps, is_fused=is_fused)
         return {
             "planner_steps": planner_steps,
             "worker_steps": steps_taken,
@@ -326,77 +335,165 @@ class ExplorerAgent:
         except Exception as e:
             logger.warning(f"保存检查点失败: {e}")
 
-    def _finish_exploration(self, trajectory: List[Dict[str, Any]], start_time: float, steps_taken: int, planner_steps: int = 0, max_steps: int = 0):
-        """收尾归档、生成用例与可视化大盘"""
+    def _finish_exploration(
+        self,
+        trajectory: List[Dict[str, Any]],
+        start_time: float,
+        steps_taken: int,
+        planner_steps: int = 0,
+        max_steps: int = 0,
+        is_fused: bool = False
+    ):
+        """收尾归档、生成用例与可视化大盘 (具备熔断防护、CDP强隔离与产物保全能力)"""
         elapsed = time.time() - start_time
         max_steps_str = f"/{max_steps}" if max_steps else ""
         logger.info("\n" + "=" * 60)
-        logger.info(f"🏁 自主探索结束！耗时: {elapsed:.1f} 秒 | 🧠 Planner 规划: {planner_steps} 轮 | 🎯 Worker 执行: {steps_taken}{max_steps_str} 步")
+        logger.info(
+            f"🏁 自主探索结束！耗时: {elapsed:.1f} 秒 | 🧠 Planner 规划: {planner_steps} 轮 | "
+            f"🎯 Worker 执行: {steps_taken}{max_steps_str} 步 | 熔断状态: {'🚨 是 (已激活保护隔离)' if is_fused else '正常'}"
+        )
         logger.info("=" * 60)
 
-        # 1. 导出自动化回归用例
-        if trajectory:
+        # 0. 率先主动断开心跳并隔离 CDP，防止收尾期在死连接上挂起
+        if hasattr(self, "driver") and self.driver:
+            if is_fused:
+                self.driver._cdp_disconnected = True
+                logger.warning("🛡️ [SafetyGuard] 任务处于熔断状态，已主动标记 CDP 断开，坚决跳过全部页面交互与 GC！")
+            if hasattr(self.driver, "_stop_perf_heartbeat"):
+                try:
+                    self.driver._stop_perf_heartbeat()
+                except Exception as e_sh:
+                    logger.debug(f"停止后台性能心跳异常: {e_sh}")
+
+        # 0.1 率先落盘基准 summary.json，保全执行步骤与运行元数据
+        self._ensure_summary_json(
+            status="fused" if is_fused else "completed",
+            steps_taken=steps_taken,
+            planner_steps=planner_steps,
+            elapsed=elapsed
+        )
+
+        try:
+            # 1. 导出自动化回归用例
+            if trajectory:
+                try:
+                    exporter = TrajectoryExporter(run_dir=self.run_dir, run_id=self.run_id)
+                    case_file = exporter.export_yaml(trajectory)
+                    if case_file:
+                        logger.info(f"📝 自动生成确定性 YAML 用例: {case_file.name}")
+                except Exception as e:
+                    logger.warning(f"导出用例失败: {e}")
+
+            # 2. 导出接口大盘快照 (确保报告能统计出全量业务接口)
             try:
-                exporter = TrajectoryExporter(run_dir=self.run_dir, run_id=self.run_id)
-                case_file = exporter.export_yaml(trajectory)
-                if case_file:
-                    logger.info(f"📝 自动生成确定性 YAML 用例: {case_file.name}")
-            except Exception as e:
-                logger.warning(f"导出用例失败: {e}")
+                shots_api_file = self.run_dir / "screenshots" / "api_registry.json"
+                if hasattr(self.driver, "dump_api_registry"):
+                    self.driver.dump_api_registry(str(shots_api_file))
+            except Exception as api_err:
+                logger.warning(f"导出接口大盘异常: {api_err}")
 
-        # 2. 导出接口大盘快照 (确保报告能统计出全量业务接口)
-        try:
-            shots_api_file = self.run_dir / "screenshots" / "api_registry.json"
-            self.driver.dump_api_registry(str(shots_api_file))
-        except Exception as api_err:
-            logger.warning(f"导出接口大盘异常: {api_err}")
+            # 2.5 终态内存泄漏核验与时序曲线导出 (若熔断或 CDP 断开，则坚决不碰页面与 CDP，仅比对系统级指标)
+            try:
+                if hasattr(self.driver, "check_memory_leak"):
+                    cdp_dead = is_fused or getattr(self.driver, "_cdp_disconnected", False)
+                    if cdp_dead:
+                        logger.info("ℹ️ [SafetyGuard] CDP 已断开或熔断模式，跳过 CDP GC 与截屏，仅基于系统与缓存指标核验")
+                        passed_end_mem, summary_end_mem, _ = self.driver.check_memory_leak(label="explore_finish_fused", trigger_gc=False)
+                    else:
+                        passed_end_mem, summary_end_mem, _ = self.driver.check_memory_leak(label="explore_finish", trigger_gc=True)
 
-        # 2.5 收尾执行终态内存泄漏核验并导出完整内存时序曲线
-        try:
-            if hasattr(self.driver, "check_memory_leak"):
-                passed_end_mem, summary_end_mem, _ = self.driver.check_memory_leak(label="explore_finish", trigger_gc=True)
-                if not passed_end_mem:
-                    end_leak_img = self.explore_dir / "memory_leak_finish.png"
-                    try:
-                        self.driver.capture_screenshot(str(end_leak_img))
-                    except Exception:
+                    if not passed_end_mem:
                         end_leak_img = None
-                    self.bug_reporter.report_bug(
-                        run_id=self.run_id,
-                        title=f"[{self.run_id}] 探索收尾终态显存/内存泄漏超标",
-                        step_prompt=f"[MEMORY_LEAK_CHECK] 探索全程 ({steps_taken} 步) 终态内存回收核验",
-                        actual_result=summary_end_mem,
-                        crash_image_path=str(end_leak_img) if end_leak_img and Path(end_leak_img).exists() else None,
-                        action_type="MEMORY_LEAK_CHECK",
-                        target_element="全局应用渲染进程",
-                        global_step=steps_taken,
-                        severity="High",
-                        ui_path="全局终态"
-                    )
-            if hasattr(self.driver, "dump_memory_timeline"):
-                mem_file = self.run_dir / "screenshots" / "memory_timeline.json"
-                self.driver.dump_memory_timeline(str(mem_file))
-        except Exception as mem_err:
-            logger.warning(f"导出内存水位时序曲线异常: {mem_err}")
+                        if not cdp_dead:
+                            end_leak_path = self.explore_dir / "memory_leak_finish.png"
+                            try:
+                                self.driver.capture_screenshot(str(end_leak_path))
+                                if end_leak_path.exists():
+                                    end_leak_img = str(end_leak_path)
+                            except Exception:
+                                end_leak_img = None
 
-        # 3. 统一持久化架构树并更新全局真理源
+                        self.bug_reporter.report_bug(
+                            run_id=self.run_id,
+                            title=f"[{self.run_id}] 探索收尾终态显存/内存泄漏超标",
+                            step_prompt=f"[MEMORY_LEAK_CHECK] 探索全程 ({steps_taken} 步) 终态内存回收核验",
+                            actual_result=summary_end_mem,
+                            crash_image_path=end_leak_img,
+                            action_type="MEMORY_LEAK_CHECK",
+                            target_element="全局应用渲染进程",
+                            global_step=steps_taken,
+                            severity="High",
+                            ui_path="全局终态"
+                        )
+                if hasattr(self.driver, "dump_memory_timeline"):
+                    mem_file = self.run_dir / "screenshots" / "memory_timeline.json"
+                    self.driver.dump_memory_timeline(str(mem_file))
+            except Exception as mem_err:
+                logger.warning(f"导出内存水位时序曲线异常: {mem_err}")
+
+            # 3. 统一持久化架构树并更新全局真理源
+            try:
+                PageMapBuilder.export_page_map(self.page_tree)
+                logger.info("🗺️ [PageMapBuilder] 全局页面架构树已完成持久化与同步更新。")
+            except Exception as tree_err:
+                logger.warning(f"持久化架构树失败: {tree_err}")
+
+            # 4. 生成交互式 HTML 大盘报告并同步全局门户索引
+            try:
+                from utils.report_generator import ReportGenerator
+                reporter = ReportGenerator(self.run_dir)
+                report_file = reporter.generate_html(update_hub=True)
+                logger.info(f"🎉 巡检可视化大盘已生成: file:///{report_file.as_posix()}")
+            except Exception as rep_err:
+                logger.warning(f"生成最终报告失败: {rep_err}")
+
+            # 5. 任务完成收尾自洁：清理 raw_bugs 临时目录与 checkpoint 缓存
+            self._cleanup_post_run()
+
+        finally:
+            # 终极保底：确保 summary.json 和 report.html 绝对落盘
+            self._guarantee_artifacts_exist(steps_taken, planner_steps, elapsed)
+
+    def _ensure_summary_json(self, status: str, steps_taken: int, planner_steps: int, elapsed: float):
+        """落盘或更新当前运行的 summary.json"""
         try:
-            PageMapBuilder.export_page_map(self.page_tree)
-            logger.info("🗺️ [PageMapBuilder] 全局页面架构树已完成持久化与同步更新。")
-        except Exception as tree_err:
-            logger.warning(f"持久化架构树失败: {tree_err}")
+            sum_path = self.run_dir / "summary.json"
+            summary_data = {
+                "run_id": self.run_id,
+                "app": getattr(settings, "active_app", ""),
+                "status": status,
+                "total_steps": steps_taken,
+                "planner_phases": planner_steps,
+                "elapsed_seconds": round(elapsed, 1),
+                "bugs_count": len(getattr(self.bug_reporter, "all_bugs", []) or []),
+                "updated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            }
+            sum_path.write_text(json.dumps(summary_data, ensure_ascii=False, indent=2), encoding="utf-8")
+            logger.info(f"💾 [ArtifactGuard] 任务运行概览已落盘: {sum_path.name}")
+        except Exception as e_sum:
+            logger.debug(f"保存 summary.json 异常: {e_sum}")
 
-        # 4. 生成交互式 HTML 大盘报告
+    def _guarantee_artifacts_exist(self, steps_taken: int, planner_steps: int, elapsed: float):
+        """保底核验：即使前面步骤发生严重崩溃，也必须确保 summary.json 和 report.html 存在"""
         try:
-            from utils.report_generator import ReportGenerator
-            reporter = ReportGenerator(self.run_dir)
-            report_file = reporter.generate_html()
-            logger.info(f"🎉 巡检可视化大盘已生成: file:///{report_file.as_posix()}")
-        except Exception as rep_err:
-            logger.warning(f"生成最终报告失败: {rep_err}")
+            report_file = self.run_dir / "report.html"
+            if not report_file.exists():
+                logger.info("🛠️ [Rescue] 正在执行保底报告生成...")
+                from utils.report_generator import ReportGenerator
+                reporter = ReportGenerator(self.run_dir)
+                reporter.generate_html(disable_push=True, update_hub=True)
+        except Exception as e:
+            logger.error(f"保底报告生成失败: {e}")
 
-        # 5. 任务完成收尾自洁：清理 raw_bugs 临时目录与 checkpoint 缓存
-        self._cleanup_post_run()
+        try:
+            self._ensure_summary_json(
+                status="completed",
+                steps_taken=steps_taken,
+                planner_steps=planner_steps,
+                elapsed=elapsed
+            )
+        except Exception:
+            pass
 
     def _cleanup_post_run(self):
         """

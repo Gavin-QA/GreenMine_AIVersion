@@ -84,6 +84,9 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         self.memory_timeline: List[Dict[str, Any]] = []
         self._perf_thread: Optional[threading.Thread] = None
         self._perf_stop_event = threading.Event()
+        self._perf_lock = threading.Lock()
+        self._last_renderer_metrics: Dict[str, Any] = {}
+        self._cdp_disconnected: bool = False
         
         # 记录最后一次鼠标交互坐标，用于在截图中硬核绘制真实光标
         self.last_mouse_pos = None
@@ -906,14 +909,76 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
             logger.info(f"📈 [PerfProbe] CLI 伴生全栈性能探针守护已激活 (采样心跳: {interval}s)")
             while not self._perf_stop_event.is_set():
                 try:
-                    if self.page and not self.page.is_closed():
-                        self.record_memory_snapshot(label="heartbeat")
+                    # 严禁在后台线程调用 Playwright 或 CDP！仅采集 psutil/NVML 等系统级指标
+                    self.record_system_heartbeat(label="heartbeat")
                 except Exception as e_hb:
                     logger.debug(f"[PerfProbe] 心跳采样跳过: {e_hb}")
                 self._perf_stop_event.wait(interval)
 
         self._perf_thread = threading.Thread(target=_worker, daemon=True, name="CliPerfHeartbeat")
         self._perf_thread.start()
+
+    def record_system_heartbeat(self, label: str = "heartbeat") -> Dict[str, Any]:
+        """
+        后台守护线程专属系统级性能采样方法。
+        仅采集 psutil、NVML 等系统级指标，禁止触碰 self.page / Playwright API 或 CDP，
+        彻底杜绝跨线程 greenlet 冲突或死锁。DOM、JS 堆和监听器指标复用主线程采集的最近缓存。
+        """
+        try:
+            from utils.system_guard import SystemMemoryGuard
+            sys_mem = SystemMemoryGuard.sample_all_metrics()
+        except Exception:
+            sys_mem = {}
+
+        cached = getattr(self, "_last_renderer_metrics", {}) or {}
+        snapshot = {
+            "label": label,
+            "page_scope": getattr(self, "current_page_scope", "_global_shared"),
+            "timestamp": round(time.time(), 3),
+            "js_heap_used_mb": cached.get("js_heap_used_mb", 0.0),
+            "js_heap_total_mb": cached.get("js_heap_total_mb", 0.0),
+            "dom_nodes": cached.get("dom_nodes", 0),
+            "js_event_listeners": cached.get("js_event_listeners", 0),
+            "canvas_count": cached.get("canvas_count", 0),
+            "video_count": cached.get("video_count", 0),
+            "iframe_count": cached.get("iframe_count", 0),
+            "echarts_instances": cached.get("echarts_instances", 0),
+            # 伴生 3D 渲染引擎 (UE5 / 其他)
+            "companion_name": sys_mem.get("companion_name"),
+            "companion_pid": sys_mem.get("companion_pid"),
+            "companion_mem_mb": sys_mem.get("companion_mem_mb", 0.0),
+            "companion_private_mb": sys_mem.get("companion_private_mb", 0.0),
+            "companion_commit_mb": sys_mem.get("companion_commit_mb", 0.0),
+            "companion_cpu_percent": sys_mem.get("companion_cpu_percent"),
+            # Electron 主启动器
+            "launcher_name": sys_mem.get("launcher_name"),
+            "launcher_pid": sys_mem.get("launcher_pid"),
+            "launcher_mem_mb": sys_mem.get("launcher_mem_mb", 0.0),
+            "launcher_private_mb": sys_mem.get("launcher_private_mb", 0.0),
+            "launcher_cpu_percent": sys_mem.get("launcher_cpu_percent"),
+            # 宿主机整体状态
+            "host_load_percent": sys_mem.get("host_load_percent", 0),
+            "host_avail_mb": sys_mem.get("host_avail_mb", 0.0),
+            "host_commit_load_percent": sys_mem.get("host_commit_load_percent", 0),
+            # 独立显卡 GPU 与 WebRTC FPS
+            "gpu_usage_percent": sys_mem.get("gpu_usage_percent"),
+            "gpu_memory_mb": sys_mem.get("gpu_memory_mb"),
+            "webrtc_fps": cached.get("webrtc_fps"),
+        }
+        lock = getattr(self, "_perf_lock", None)
+        if lock is not None:
+            with lock:
+                if not hasattr(self, "memory_timeline") or self.memory_timeline is None:
+                    self.memory_timeline = []
+                self.memory_timeline.append(snapshot)
+                max_pts = int(getattr(settings, "perf_max_points", 3000) or 3000)
+                if len(self.memory_timeline) > max_pts:
+                    self.memory_timeline = self.memory_timeline[-max_pts:]
+        else:
+            if not hasattr(self, "memory_timeline") or self.memory_timeline is None:
+                self.memory_timeline = []
+            self.memory_timeline.append(snapshot)
+        return snapshot
 
     def _stop_perf_heartbeat(self):
         """安全停止 CLI 性能探针线程"""
@@ -977,7 +1042,7 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
     # =========================================================================
     def collect_garbage_cdp(self) -> bool:
         """通过底层 CDP 协议强制触发 V8 引擎 Full GC，剥离瞬态未回收垃圾，确保内存泄漏判定零误报"""
-        if not self.page or self.page.is_closed():
+        if getattr(self, "_cdp_disconnected", False) or not self.page or self.page.is_closed():
             return False
         cdp = None
         try:
@@ -987,6 +1052,8 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
             return True
         except Exception as e:
             logger.debug(f"[MemoryProbe] CDP 主动 GC 降级跳过: {e}")
+            if "Target closed" in str(e) or "Connection closed" in str(e):
+                self._cdp_disconnected = True
             return False
         finally:
             if cdp is not None:
@@ -997,13 +1064,56 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
 
     def get_memory_metrics(self, label: str = "", trigger_gc: bool = False) -> Dict[str, Any]:
         """
-        采集当前渲染进程的精确内存与渲染资源指标：
+        采集当前渲染进程的精确内存与渲染资源指标 (主线程安全执行)：
         - JSHeapUsedSize / JSHeapTotalSize (MB)
         - DOM Nodes 节点总数、JSEventListeners 事件监听器总数
         - ECharts 实例数、Canvas 画布数、Video 像素流/播放器实例数
         """
-        if not self.page or self.page.is_closed():
-            return {}
+        # 通用宿主机与伴生引擎系统级物理内存与硬件采样 (全栈解耦，包含 Commit, CPU, GPU)
+        try:
+            from utils.system_guard import SystemMemoryGuard
+            sys_mem = SystemMemoryGuard.sample_all_metrics()
+        except Exception:
+            sys_mem = {}
+
+        cached = getattr(self, "_last_renderer_metrics", {}) or {}
+
+        # 若 CDP 已断开或页面失联，直接快速降级返回系统指标和最近缓存指标，决不在死套接字上挂起
+        if getattr(self, "_cdp_disconnected", False) or not self.page or self.page.is_closed():
+            return {
+                "label": label or "sample",
+                "page_scope": getattr(self, "current_page_scope", "_global_shared"),
+                "timestamp": round(time.time(), 3),
+                "js_heap_used_mb": cached.get("js_heap_used_mb", 0.0),
+                "js_heap_total_mb": cached.get("js_heap_total_mb", 0.0),
+                "dom_nodes": cached.get("dom_nodes", 0),
+                "js_event_listeners": cached.get("js_event_listeners", 0),
+                "canvas_count": cached.get("canvas_count", 0),
+                "video_count": cached.get("video_count", 0),
+                "iframe_count": cached.get("iframe_count", 0),
+                "echarts_instances": cached.get("echarts_instances", 0),
+                # 伴生 3D 渲染引擎 (UE5 / 其他)
+                "companion_name": sys_mem.get("companion_name"),
+                "companion_pid": sys_mem.get("companion_pid"),
+                "companion_mem_mb": sys_mem.get("companion_mem_mb", 0.0),
+                "companion_private_mb": sys_mem.get("companion_private_mb", 0.0),
+                "companion_commit_mb": sys_mem.get("companion_commit_mb", 0.0),
+                "companion_cpu_percent": sys_mem.get("companion_cpu_percent"),
+                # Electron 主启动器
+                "launcher_name": sys_mem.get("launcher_name"),
+                "launcher_pid": sys_mem.get("launcher_pid"),
+                "launcher_mem_mb": sys_mem.get("launcher_mem_mb", 0.0),
+                "launcher_private_mb": sys_mem.get("launcher_private_mb", 0.0),
+                "launcher_cpu_percent": sys_mem.get("launcher_cpu_percent"),
+                # 宿主机整体状态
+                "host_load_percent": sys_mem.get("host_load_percent", 0),
+                "host_avail_mb": sys_mem.get("host_avail_mb", 0.0),
+                "host_commit_load_percent": sys_mem.get("host_commit_load_percent", 0),
+                # 独立显卡 GPU 与 WebRTC FPS
+                "gpu_usage_percent": sys_mem.get("gpu_usage_percent"),
+                "gpu_memory_mb": sys_mem.get("gpu_memory_mb"),
+                "webrtc_fps": cached.get("webrtc_fps"),
+            }
 
         if trigger_gc:
             self.collect_garbage_cdp()
@@ -1021,6 +1131,8 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
                     metrics_map[name] = float(val)
         except Exception as e:
             logger.debug(f"[MemoryProbe] CDP Performance.getMetrics 降级 JS 采集: {e}")
+            if "Target closed" in str(e) or "Connection closed" in str(e):
+                self._cdp_disconnected = True
         finally:
             if cdp is not None:
                 try:
@@ -1048,21 +1160,17 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         """
         try:
             dom_stats = self.page.evaluate(js_stats) or {}
-        except Exception:
+        except Exception as e_dom:
+            logger.debug(f"[MemoryProbe] DOM 状态获取异常: {e_dom}")
+            if "Target closed" in str(e_dom) or "Connection closed" in str(e_dom):
+                self._cdp_disconnected = True
             dom_stats = {}
 
         perf_mem = dom_stats.get("perf_mem") or {}
-        heap_used_bytes = metrics_map.get("JSHeapUsedSize") or perf_mem.get("usedJSHeapSize") or 0.0
-        heap_total_bytes = metrics_map.get("JSHeapTotalSize") or perf_mem.get("totalJSHeapSize") or 0.0
-        dom_nodes = int(metrics_map.get("Nodes") or dom_stats.get("dom_nodes") or 0)
-        js_listeners = int(metrics_map.get("JSEventListeners") or 0)
-
-        # 通用宿主机与伴生引擎系统级物理内存与硬件采样 (全栈解耦，包含 Commit, CPU, GPU)
-        try:
-            from utils.system_guard import SystemMemoryGuard
-            sys_mem = SystemMemoryGuard.sample_all_metrics()
-        except Exception:
-            sys_mem = {}
+        heap_used_bytes = metrics_map.get("JSHeapUsedSize") or perf_mem.get("usedJSHeapSize") or cached.get("js_heap_used_mb", 0.0) * 1024 * 1024
+        heap_total_bytes = metrics_map.get("JSHeapTotalSize") or perf_mem.get("totalJSHeapSize") or cached.get("js_heap_total_mb", 0.0) * 1024 * 1024
+        dom_nodes = int(metrics_map.get("Nodes") or dom_stats.get("dom_nodes") or cached.get("dom_nodes", 0))
+        js_listeners = int(metrics_map.get("JSEventListeners") or cached.get("js_event_listeners", 0))
 
         # 采样 WebRTC / 页面实际播放 FPS (若有视频元素)
         fps_val = None
@@ -1092,18 +1200,31 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
             except Exception:
                 fps_val = None
 
-        snapshot = {
-            "label": label or "sample",
-            "page_scope": getattr(self, "current_page_scope", "_global_shared"),
-            "timestamp": round(time.time(), 3),
+        # 更新主线程缓存的渲染指标
+        self._last_renderer_metrics = {
             "js_heap_used_mb": round(heap_used_bytes / (1024 * 1024), 2),
             "js_heap_total_mb": round(heap_total_bytes / (1024 * 1024), 2),
             "dom_nodes": dom_nodes,
             "js_event_listeners": js_listeners,
-            "canvas_count": int(dom_stats.get("canvas_count") or 0),
-            "video_count": int(dom_stats.get("video_count") or 0),
-            "iframe_count": int(dom_stats.get("iframe_count") or 0),
-            "echarts_instances": int(dom_stats.get("echarts_instances") or 0),
+            "canvas_count": int(dom_stats.get("canvas_count") or cached.get("canvas_count", 0)),
+            "video_count": int(dom_stats.get("video_count") or cached.get("video_count", 0)),
+            "iframe_count": int(dom_stats.get("iframe_count") or cached.get("iframe_count", 0)),
+            "echarts_instances": int(dom_stats.get("echarts_instances") or cached.get("echarts_instances", 0)),
+            "webrtc_fps": fps_val if fps_val is not None else cached.get("webrtc_fps"),
+        }
+
+        snapshot = {
+            "label": label or "sample",
+            "page_scope": getattr(self, "current_page_scope", "_global_shared"),
+            "timestamp": round(time.time(), 3),
+            "js_heap_used_mb": self._last_renderer_metrics["js_heap_used_mb"],
+            "js_heap_total_mb": self._last_renderer_metrics["js_heap_total_mb"],
+            "dom_nodes": self._last_renderer_metrics["dom_nodes"],
+            "js_event_listeners": self._last_renderer_metrics["js_event_listeners"],
+            "canvas_count": self._last_renderer_metrics["canvas_count"],
+            "video_count": self._last_renderer_metrics["video_count"],
+            "iframe_count": self._last_renderer_metrics["iframe_count"],
+            "echarts_instances": self._last_renderer_metrics["echarts_instances"],
             # 伴生 3D 渲染引擎 (UE5 / 其他)
             "companion_name": sys_mem.get("companion_name"),
             "companion_pid": sys_mem.get("companion_pid"),
@@ -1124,7 +1245,7 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
             # 独立显卡 GPU 与 WebRTC FPS
             "gpu_usage_percent": sys_mem.get("gpu_usage_percent"),
             "gpu_memory_mb": sys_mem.get("gpu_memory_mb"),
-            "webrtc_fps": fps_val,
+            "webrtc_fps": self._last_renderer_metrics["webrtc_fps"],
         }
         return snapshot
 
@@ -1134,16 +1255,24 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         set_as_baseline: bool = False,
         trigger_gc: bool = False
     ) -> Dict[str, Any]:
-        """记录单次内存与渲染资源水位快照，可选设为后续泄漏比对基线"""
+        """记录单次内存与渲染资源水位快照，可选设为后续泄漏比对基线 (主线程安全执行)"""
         snap = self.get_memory_metrics(label=label, trigger_gc=trigger_gc)
         if not snap:
             return {}
-        if not hasattr(self, "memory_timeline") or self.memory_timeline is None:
-            self.memory_timeline = []
-        self.memory_timeline.append(snap)
-        max_pts = int(getattr(settings, "perf_max_points", 3000) or 3000)
-        if len(self.memory_timeline) > max_pts:
-            self.memory_timeline = self.memory_timeline[-max_pts:]
+        lock = getattr(self, "_perf_lock", None)
+        if lock is not None:
+            with lock:
+                if not hasattr(self, "memory_timeline") or self.memory_timeline is None:
+                    self.memory_timeline = []
+                self.memory_timeline.append(snap)
+                max_pts = int(getattr(settings, "perf_max_points", 3000) or 3000)
+                if len(self.memory_timeline) > max_pts:
+                    self.memory_timeline = self.memory_timeline[-max_pts:]
+        else:
+            if not hasattr(self, "memory_timeline") or self.memory_timeline is None:
+                self.memory_timeline = []
+            self.memory_timeline.append(snap)
+
         if set_as_baseline or getattr(self, "memory_baseline", None) is None:
             self.memory_baseline = dict(snap)
             logger.info(
@@ -1169,6 +1298,9 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         执行强制 GC 后的内存/显存句柄与 DOM/监听器泄漏综合判定。
         返回: (passed: bool, diagnostic_summary: str, current_snapshot: dict)
         """
+        if getattr(self, "_cdp_disconnected", False) or not self.page or self.page.is_closed():
+            trigger_gc = False
+
         curr = self.record_memory_snapshot(label=label, set_as_baseline=False, trigger_gc=trigger_gc)
         if not curr:
             return True, "页面未就绪，跳过内存采集", {}

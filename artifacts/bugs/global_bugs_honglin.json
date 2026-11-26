@@ -61,7 +61,7 @@
     "severity": "Medium",
     "status": "误报",
     "date": "2026-11-25",
-    "occurrences": 4,
+    "occurrences": 5,
     "last_seen": "2026-11-25",
     "step": "[API-HEALTH] 模块【矿山总览 -> 矿山实景】初载接口通信校验",
     "actual": "【底层接口异常】\n网络请求失败 HTTP 404: http://localhost:9528/resource-repository/scene-manifest.json\n接口业务报错: 接口业务报错: 交换网盘令牌失败: Post \"http://172.28.25.134:7411/api/v4/sso/gva-token\": context deadline exceeded (Client.Timeout exceeded while awaiting headers) (方法: sso-data, 业务码: 7)",
@@ -74,12 +74,12 @@
     "ui_path": "矿山总览 -> 矿山实景",
     "global_step": 1,
     "tags": [
-      "矿山实景",
-      "API_ASSERT",
+      "矿山总览",
       "同源合并",
       "安全管理",
-      "矿山总览",
-      "安全管理统计"
+      "API_ASSERT",
+      "安全管理统计",
+      "矿山实景"
     ],
     "analysis_notes": "**【问题定性】** 【后端】SSO令牌获取超时导致场景资源加载失败\n\n**【直接根因】**\n[\"前端请求 scene-manifest.json 失败（404），因前置依赖的 sso-data 接口调用超时：Post 'http://172.28.25.134:7411/api/v4/sso/gva-token' context deadline exceeded\", '目标后端地址 172.28.25.134:7411 不可达或响应慢，导致后续资源路径拼接失效']\n\n**【修复建议】** 检查并修复 sso-data 接口服务可用性与响应时延；若为环境配置问题，需校准 resource-repository 资源路径及 SSO 网关地址映射\n\n**【建议指派】** 梅本霞 (后端)",
     "affected_modules": [
@@ -87,6 +87,18 @@
       "矿山总览 -> 资料管理"
     ],
     "recurrence_history": [
+      {
+        "run_id": "smoke_20261125_120723",
+        "timestamp": "2026-11-25",
+        "step": "[API-HEALTH] 模块【安全管理 -> 安全管理统计】初载接口通信校验",
+        "ui_path": "矿山总览 -> 资料管理",
+        "target_element": "安全管理 -> 安全管理统计",
+        "action_type": "API_ASSERT",
+        "actual_error": "【底层接口异常】\n接口业务报错: 接口业务报错: 交换网盘令牌失败: Post \"http://172.28.25.134:7411/api/v4/sso/gva-token\": context deadline exceeded (Client.Timeout exceeded while awaiting headers) (方法: sso-data, 业务码: 7)",
+        "screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261125_120723/bugs/BUG-20261125-008.png",
+        "before_screenshot": null,
+        "merged_from": "BUG-20261125-008"
+      },
       {
         "run_id": "smoke_20261125_120723",
         "timestamp": "2026-11-25",

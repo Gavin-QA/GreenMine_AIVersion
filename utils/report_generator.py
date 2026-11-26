@@ -796,6 +796,32 @@ class ReportGenerator:
         out.write_text(html_content, encoding="utf-8")
         logger.info(f"🎉 高颜值离线交互式报告已生成: {out}")
 
+        # 同步生成并落盘一份全量 summary.json，保全执行指标与 KPI
+        try:
+            summary_file = self.run_dir / "summary.json"
+            kpi_dict = data.get("kpi", {})
+            summary_content = {
+                "run_id": data.get("run_id"),
+                "app": data.get("app"),
+                "app_name": data.get("app_name"),
+                "status": "completed",
+                "start_time": data.get("start_time"),
+                "end_time": data.get("end_time"),
+                "duration": data.get("duration"),
+                "total_steps": kpi_dict.get("total_steps", len(data.get("steps", []))),
+                "planner_phases": kpi_dict.get("planner_phases", 0),
+                "page_coverage_rate": kpi_dict.get("page_coverage_rate", 0.0),
+                "bugs_count": kpi_dict.get("bugs_count", len(data.get("bugs", []))),
+                "apis_count": kpi_dict.get("apis_count", 0),
+                "yaml_steps_count": kpi_dict.get("yaml_steps_count", 0),
+                "report_url": f"/reports/runs/{self.run_dir.name}/report.html",
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            }
+            summary_file.write_text(json.dumps(summary_content, ensure_ascii=False, indent=2), encoding="utf-8")
+            logger.info(f"✅ 全局指标概览已落盘: {summary_file}")
+        except Exception as e_sum:
+            logger.debug(f"落盘 summary.json 异常: {e_sum}")
+
         # 自动同步刷新全局门户首页 reports/runs/index.html
         if update_hub:
             try:

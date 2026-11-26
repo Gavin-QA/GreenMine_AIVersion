@@ -320,9 +320,6 @@ class TaskManager:
             # 1. 严格过滤：必须属于当前任务的目标应用 (app_name)
             target_app = (task.app_name or "").lower()
             app_matched_runs = [r for r in runs if (r.get("app") or "").lower() == target_app]
-            if not app_matched_runs:
-                logger.debug(f"未找到属于应用 [{target_app}] 的运行报告产物")
-                return
 
             # 2. 时间窗口防呆：候选产物的起始时间必须吻合当前任务的执行时间 (允许3分钟容差)
             task_start = task.start_time
@@ -338,8 +335,12 @@ class TaskManager:
                                 break
                         except Exception:
                             pass
-            if not matched_run and task.status == "completed":
+            if not matched_run and task.status == "completed" and app_matched_runs:
                 matched_run = app_matched_runs[0]
+
+            # 3. 磁盘兜底挽救机制：若 runs_data.js 未及时收录或任务异常中断，直接穿透扫描磁盘产物目录
+            if not matched_run:
+                matched_run = self._find_run_on_disk(target_app, task_start)
 
             if not matched_run:
                 logger.info(f"任务 [{task.id}] 运行失败或未生成属于该任务的独立有效产物，不覆写运行目录")
@@ -361,6 +362,65 @@ class TaskManager:
             logger.info(f"✅ 成功为任务 [{task.id}] 精准挂载产物: {task.run_dir}")
         except Exception as e:
             logger.debug(f"回填运行产物数据异常: {e}")
+
+    def _find_run_on_disk(self, app_name: str, task_start: Optional[datetime.datetime]) -> Optional[Dict[str, Any]]:
+        """当 runs_data.js 未及时收录或任务异常中断时，直接穿透扫描磁盘产物目录并现场挽救补救报告"""
+        if not app_name:
+            return None
+        app_runs_dir = PROJECT_ROOT / "reports" / "runs" / app_name
+        if not app_runs_dir.exists():
+            return None
+
+        candidates = []
+        for prefix in ("explore_*", "smoke_*", "yaml_*"):
+            for p in app_runs_dir.rglob(prefix):
+                if p.is_dir():
+                    candidates.append(p)
+
+        if not candidates:
+            return None
+
+        # 按修改时间倒序排列
+        candidates.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+
+        target_dir = None
+        if task_start:
+            for cand in candidates:
+                name = cand.name
+                parts = name.split("_")
+                if len(parts) >= 3:
+                    try:
+                        dir_dt = datetime.datetime.strptime(f"{parts[1]}_{parts[2][:6]}", "%Y%m%d_%H%M%S")
+                        if abs((dir_dt - task_start).total_seconds()) <= 600:  # 10分钟容差
+                            target_dir = cand
+                            break
+                    except Exception:
+                        pass
+        if not target_dir and candidates:
+            target_dir = candidates[0]
+
+        if not target_dir:
+            return None
+
+        # 检查是否已有 report.html，若无则尝试通过 ReportGenerator 现场补救生成
+        report_file = target_dir / "report.html"
+        try:
+            from utils.report_generator import ReportGenerator
+            reporter = ReportGenerator(target_dir)
+            if not report_file.exists():
+                logger.info(f"🛠️ [Rescue] 发现任务未生成 report.html，正在现场补救渲染: {target_dir.name}")
+                reporter.generate_html(disable_push=True, update_hub=True)
+            data = reporter.parse_run_data()
+            rel_path = str(target_dir.resolve().relative_to((PROJECT_ROOT / "reports" / "runs").resolve())).replace("\\", "/")
+            return {
+                "app": app_name,
+                "rel_path": rel_path,
+                "report_url": f"/reports/runs/{rel_path}/report.html",
+                "kpi": data.get("kpi", {})
+            }
+        except Exception as e_rescue:
+            logger.warning(f"磁盘挽救报告产物失败: {e_rescue}")
+            return None
 
     def stop_task(self, task_id: str) -> bool:
         """优雅终止执行中的任务并停止性能监控守护进程"""
