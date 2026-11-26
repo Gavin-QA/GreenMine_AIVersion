@@ -292,7 +292,13 @@ def clean_temp_screenshots(
         except Exception:
             raw_arch = ""
     if raw_arch:
-        resolved_archive_root = Path(raw_arch)
+        cand_arch = Path(raw_arch).resolve()
+        runs_resolved = RUNS_DIR.resolve()
+        if cand_arch == runs_resolved or runs_resolved in cand_arch.parents:
+            print(f"⚠️ 安全守卫拦截：归档目录 ({cand_arch}) 位于待清理目录 ({runs_resolved}) 内部，已禁用该归档路径以防误删！")
+            resolved_archive_root = None
+        else:
+            resolved_archive_root = cand_arch
 
     cutoff_date = datetime.now() - timedelta(days=retain_days)
     run_folders = get_all_run_folders()
@@ -419,7 +425,9 @@ def clean_temp_screenshots(
 
             if not archived_ok and resolved_archive_root:
                 from utils.evidence_index import verify_or_create_archive
-                archived_ok, archived_dest = verify_or_create_archive(shot, archive_root=resolved_archive_root, run_id=run_id)
+                archived_ok, archived_dest = verify_or_create_archive(
+                    shot, archive_root=resolved_archive_root, run_id=run_id, source_root=run_root
+                )
 
             if not archived_ok:
                 skipped_no_archive += 1

@@ -203,10 +203,11 @@ def verify_or_create_archive(
     local_file: Path,
     archive_root: Optional[Path] = None,
     run_id: str = "",
+    source_root: Optional[Path] = None,
 ) -> Tuple[bool, Optional[str]]:
     """
     在清理本地原件前确认或创建可靠归档副本并校验 SHA-256。
-    若未配置有效归档目录或校验失败，返回 (False, None)，清理程序必须保留原件。
+    若未配置有效归档目录、归档目录位于待清理源目录内部，或校验失败，返回 (False, None)，清理程序必须保留原件。
     """
     if not local_file.exists() or not local_file.is_file():
         return False, None
@@ -215,15 +216,30 @@ def verify_or_create_archive(
         return False, None
 
     try:
-        archive_root = Path(archive_root)
+        arch_resolved = Path(archive_root).resolve()
+        local_resolved = local_file.resolve()
+
+        # 安全边界：禁止归档目录与待清理目录重合或位于其内部，防止删除原目录时连带销毁归档副本
+        if arch_resolved == local_resolved.parent or local_resolved.parent in arch_resolved.parents:
+            logger.warning(f"归档目录 ({arch_resolved}) 位于待清理目录内部，拒绝归档！")
+            return False, None
+        if source_root is not None:
+            src_resolved = Path(source_root).resolve()
+            if arch_resolved == src_resolved or src_resolved in arch_resolved.parents:
+                logger.warning(f"归档目录 ({arch_resolved}) 位于待清理源目录 ({src_resolved}) 内部，拒绝归档！")
+                return False, None
+
+        archive_root = arch_resolved
         if not archive_root.exists():
             archive_root.mkdir(parents=True, exist_ok=True)
         try:
-            rel = local_file.resolve().relative_to(PROJECT_ROOT.resolve())
+            rel = local_resolved.relative_to(PROJECT_ROOT.resolve())
         except ValueError:
             rel = Path(run_id or "misc") / local_file.name
 
         dest = archive_root / rel
+        if dest.resolve() == local_resolved:
+            return False, None
         dest.parent.mkdir(parents=True, exist_ok=True)
 
         local_sha = compute_file_sha256(local_file)

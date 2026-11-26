@@ -270,10 +270,13 @@ def _async_cleanup_disk_and_hub(target_dir_str: Optional[str], force_delete_unar
                 logger.warning(f"🛡️ [TaskDelete-Guard] 未配置归档目录且未开启 force_delete_unarchived，保留物理目录证据: {p}")
                 return
             from utils.evidence_index import verify_or_create_archive
-            arch_root = Path(raw_arch)
+            arch_root = Path(raw_arch).resolve()
+            if arch_root == p or p in arch_root.parents:
+                logger.warning(f"🛡️ [TaskDelete-Guard] 归档目录 ({arch_root}) 位于待删除目录 ({p}) 内部或与之重合，拒绝删除以防归档副本被连带销毁！")
+                return
             for item in p.rglob("*"):
                 if item.is_file():
-                    ok, _ = verify_or_create_archive(item, archive_root=arch_root, run_id=p.name)
+                    ok, _ = verify_or_create_archive(item, archive_root=arch_root, run_id=p.name, source_root=p)
                     if not ok:
                         logger.warning(f"🛡️ [TaskDelete-Guard] 文件归档校验失败 ({item.name})，中止删除并保留目录: {p}")
                         return
@@ -766,8 +769,6 @@ def get_task_evidences(
     task = db.query(TaskRun).filter(TaskRun.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail=f"未找到任务记录: {task_id}")
-    if task.status in ("running", "pending"):
-        raise HTTPException(status_code=409, detail=f"任务当前处于 {task.status} 状态，请等待任务执行结束后再生成报告")
 
     ev_rows = db.query(EvidenceRecord).filter(EvidenceRecord.task_id == task_id).all()
     steps_count = db.query(StepRecord).filter(StepRecord.task_id == task_id).count()
