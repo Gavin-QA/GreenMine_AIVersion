@@ -32,7 +32,25 @@
       </div>
     </div>
 
-    <!-- ==================== 第二/三层：预设任务库与筛选列表 ==================== -->
+    <section class="start-panel" aria-labelledby="start-panel-title">
+      <div class="start-panel-copy">
+        <div class="start-panel-eyebrow">开始使用</div>
+        <h2 id="start-panel-title">你想什么时候检查？</h2>
+        <p>现在开始一次巡检，或设置时间让系统自动运行。</p>
+      </div>
+      <div class="start-panel-actions">
+        <button type="button" class="btn btn-primary start-action" @click="openNewTaskModal">
+          <span class="start-action-title">立即巡检</span>
+          <span class="start-action-hint">选择检查方式并马上开始</span>
+        </button>
+        <button type="button" class="btn btn-secondary start-action" @click="openCreateScheduleModal()">
+          <span class="start-action-title">定时巡检</span>
+          <span class="start-action-hint">安排一次或周期性自动检查</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 常用方案：保存过的巡检配置可直接复用 -->
     <div class="card" style="margin-bottom: 0;">
       <div class="card-header" style="flex-wrap: wrap; gap: 12px;">
         <div>
@@ -40,11 +58,11 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent-cyan)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
             </svg>
-            <span>标准预设巡检任务库</span>
+            <span>常用巡检方案</span>
             <span class="badge badge-running" style="font-weight: 500;">共 {{ filteredPresets.length }} / {{ presetTasks.length }} 项</span>
           </div>
           <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
-            支持按矿山与模式快速筛选、卡片/列表视图切换，以及一键发起巡检或微调参数
+            选择已保存的方案可以直接运行，也可以调整后再开始
           </div>
         </div>
 
@@ -71,14 +89,14 @@
             </button>
           </div>
 
-          <!-- 新建任务主按钮 -->
+          <!-- 备用的自定义发起入口 -->
           <button
             type="button"
-            class="btn btn-primary"
+            class="btn btn-secondary"
             @click="openNewTaskModal"
-            title="唤起参数配置弹窗，新建巡检任务或保存为新预设"
+            title="自定义本次巡检设置"
           >
-            <span>+ 新建任务</span>
+            <span>自定义巡检</span>
           </button>
         </div>
       </div>
@@ -116,7 +134,7 @@
       <!-- 空状态 -->
       <div v-if="filteredPresets.length === 0" class="empty-box">
         <div style="font-size: 28px; margin-bottom: 10px;">📭</div>
-        <div v-if="presetTasks.length === 0">暂无预设任务方案。点击右上角「+ 新建任务」按需配置并保存为新预设。</div>
+        <div v-if="presetTasks.length === 0">还没有保存的常用方案。你可以先点上方“立即巡检”开始，之后再把配置保存下来重复使用。</div>
         <div v-else>没有符合当前筛选条件的预设任务，请尝试调整搜索词或筛选条件。</div>
       </div>
 
@@ -359,6 +377,130 @@ export default {
   border: 1px solid var(--border-color);
   border-radius: 6px;
   padding: 2px;
+}
+
+.start-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 16px;
+  padding: 22px 24px;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 12px;
+  background: linear-gradient(115deg, rgba(14, 33, 52, 0.98), rgba(15, 23, 42, 0.92));
+}
+
+.start-panel-eyebrow {
+  color: var(--accent-cyan);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.start-panel-copy h2 {
+  margin: 5px 0 4px;
+  color: var(--text-main);
+  font-size: 19px;
+}
+
+.start-panel-copy p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.start-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.start-action {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  justify-content: center !important;
+  height: auto !important;
+  min-height: 58px;
+  min-width: 200px;
+  padding: 12px 20px !important;
+  border-radius: 12px !important;
+  text-align: left;
+  line-height: normal;
+  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  box-sizing: border-box;
+}
+
+.start-action.btn-primary {
+  background: linear-gradient(135deg, #6366f1 0%, #4f46e5 100%) !important;
+  border: 1px solid rgba(165, 180, 252, 0.35) !important;
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.32) !important;
+  color: #ffffff !important;
+}
+
+.start-action.btn-primary:hover {
+  background: linear-gradient(135deg, #7175f7 0%, #5b53ea 100%) !important;
+  border-color: rgba(199, 210, 254, 0.6) !important;
+  box-shadow: 0 6px 22px rgba(99, 102, 241, 0.48) !important;
+  transform: translateY(-2px);
+}
+
+.start-action.btn-secondary {
+  background: rgba(15, 23, 42, 0.75) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: var(--text-main, #f8fafc) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2) !important;
+}
+
+.start-action.btn-secondary:hover {
+  background: rgba(30, 41, 59, 0.9) !important;
+  border-color: rgba(148, 163, 184, 0.35) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35) !important;
+  transform: translateY(-2px);
+}
+
+.start-action:active {
+  transform: translateY(0) !important;
+}
+
+.start-action-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}
+
+.start-action-hint {
+  font-size: 11.5px;
+  line-height: 1.35;
+  margin-top: 3px;
+  font-weight: 400;
+}
+
+.start-action.btn-primary .start-action-hint {
+  color: rgba(238, 242, 255, 0.88);
+}
+
+.start-action.btn-secondary .start-action-hint {
+  color: var(--text-muted, #94a3b8);
+}
+
+@media (max-width: 760px) {
+  .start-panel {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .start-panel-actions {
+    flex-direction: column;
+  }
+
+  .start-action {
+    width: 100%;
+  }
 }
 
 .view-switch-btn {
