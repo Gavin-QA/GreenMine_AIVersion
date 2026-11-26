@@ -159,11 +159,17 @@
                         </button>
 
                         <a v-if="t.report_url" :href="formatReportUrl(t.report_url)" target="_blank"
-                          class="btn btn-secondary" style="padding: 4px 10px; font-size: 12px; margin-left: 6px;">
-
-                          报告
-
+                          class="btn btn-secondary" style="padding: 4px 10px; font-size: 12px; margin-left: 6px; border-color: rgba(16, 185, 129, 0.45); color: #34d399;">
+                          查看报告
                         </a>
+                        <button v-else-if="t.run_dir && t.status !== 'running'" type="button"
+                          class="btn btn-secondary"
+                          style="padding: 4px 10px; font-size: 12px; margin-left: 6px; border-color: rgba(99, 102, 241, 0.45); color: #a5b4fc;"
+                          :disabled="generatingReportTaskId === t.id"
+                          @click="generateTaskReport(t)"
+                          title="仅针对本次运行按需生成单次离线 HTML 报告">
+                          {{ generatingReportTaskId === t.id ? '生成中...' : '生成报告' }}
+                        </button>
 
                         <button class="btn btn-secondary"
                           style="padding: 4px 10px; font-size: 12px; margin-left: 6px; border-color: #22c7d8; color: #22c7d8;"

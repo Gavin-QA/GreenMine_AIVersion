@@ -10,8 +10,8 @@
 
       <div class="kpi-card green" style="cursor: pointer;" @click="currentTab = 'tasks'; assetsSubTab = 'runs'" title="点击查看历史巡检任务">
         <div class="kpi-title">累计巡检批次</div>
-        <div class="kpi-val">{{ tasks.length }}</div>
-        <div class="kpi-sub">已完成 {{ completedTasksCount }} 次巡检</div>
+        <div class="kpi-val">{{ globalStats.total_runs || tasks.length }}</div>
+        <div class="kpi-sub">已完成 {{ globalStats.completed_runs || completedTasksCount }} 次 · 累计 {{ (globalStats.total_steps || 0).toLocaleString() }} 步</div>
       </div>
 
       <div class="kpi-card warning" style="cursor: pointer;" @click="runningTasksCount > 0 ? (currentTab = 'monitor') : (currentTab = 'tasks', assetsSubTab = 'queue')" title="点击查看实时监控或调度队列">
@@ -29,6 +29,31 @@
           {{ totalActiveBugsCount }}
         </div>
         <div class="kpi-sub">{{ totalActiveBugsCount > 0 ? '点击前往缺陷治理中枢处理' : '当前无待处理激活缺陷' }}</div>
+      </div>
+    </div>
+
+    <!-- ==================== 多应用全量运行统计总览 ==================== -->
+    <div v-if="appStats && appStats.length" class="app-stats-strip" aria-label="各矿山运行统计">
+      <div
+        v-for="item in appStats"
+        :key="item.app_name"
+        class="app-stat-chip"
+        @click="presetAppFilter = item.app_name"
+        :title="`点击筛选 ${item.display_name} 的常用方案`"
+      >
+        <div class="app-stat-head">
+          <span class="app-stat-name">{{ item.display_name }}</span>
+          <span v-if="item.active_bugs_count > 0" class="app-stat-active-badge">{{ item.active_bugs_count }} 激活</span>
+        </div>
+        <div class="app-stat-metrics">
+          <span><strong>{{ item.runs_count }}</strong> 次运行</span>
+          <span class="dot">·</span>
+          <span><strong>{{ (item.total_steps || 0).toLocaleString() }}</strong> 步</span>
+          <span class="dot">·</span>
+          <span :style="{ color: item.bugs_count > 0 ? '#fb7185' : 'var(--text-muted)' }">
+            <strong>{{ item.bugs_count }}</strong> 缺陷
+          </span>
+        </div>
       </div>
     </div>
 
@@ -377,6 +402,70 @@ export default {
   border: 1px solid var(--border-color);
   border-radius: 6px;
   padding: 2px;
+}
+
+.app-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.app-stat-chip {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.app-stat-chip:hover {
+  background: rgba(30, 41, 59, 0.85);
+  border-color: rgba(56, 189, 248, 0.35);
+  transform: translateY(-1px);
+}
+
+.app-stat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.app-stat-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.app-stat-active-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(244, 63, 94, 0.16);
+  color: #fb7185;
+  border: 1px solid rgba(244, 63, 94, 0.3);
+}
+
+.app-stat-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.app-stat-metrics strong {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.app-stat-metrics .dot {
+  opacity: 0.45;
 }
 
 .start-panel {

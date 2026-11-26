@@ -438,21 +438,22 @@ class ExplorerAgent:
             except Exception as tree_err:
                 logger.warning(f"持久化架构树失败: {tree_err}")
 
-            # 4. 生成交互式 HTML 大盘报告并同步全局门户索引
+            # 4. 导出完整结构化运行概览 summary.json (不再自动编译 HTML 报告或重建全局门户)
             try:
                 from utils.report_generator import ReportGenerator
                 reporter = ReportGenerator(self.run_dir)
-                report_file = reporter.generate_html(update_hub=True)
-                logger.info(f"🎉 巡检可视化大盘已生成: file:///{report_file.as_posix()}")
+                sum_file = reporter.export_summary_json(status="fused" if is_fused else "completed")
+                if sum_file:
+                    logger.info(f"📊 任务结构化概览已落盘: {sum_file.name} (如需 HTML 报告请在平台按需生成)")
             except Exception as rep_err:
-                logger.warning(f"生成最终报告失败: {rep_err}")
+                logger.warning(f"导出运行概览 summary.json 失败: {rep_err}")
 
             # 5. 任务完成收尾自洁：清理 raw_bugs 临时目录与 checkpoint 缓存
             self._cleanup_post_run()
 
         finally:
-            # 终极保底：确保 summary.json 和 report.html 绝对落盘
-            self._guarantee_artifacts_exist(steps_taken, planner_steps, elapsed)
+            # 终极保底：确保 summary.json 绝对落盘
+            self._guarantee_artifacts_exist(steps_taken, planner_steps, elapsed, is_fused=is_fused)
 
     def _ensure_summary_json(self, status: str, steps_taken: int, planner_steps: int, elapsed: float):
         """落盘或更新当前运行的 summary.json"""
@@ -466,6 +467,8 @@ class ExplorerAgent:
                 "planner_phases": planner_steps,
                 "elapsed_seconds": round(elapsed, 1),
                 "bugs_count": len(getattr(self.bug_reporter, "all_bugs", []) or []),
+                "report_generated": (self.run_dir / "report.html").exists(),
+                "report_url": None,
                 "updated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             }
             sum_path.write_text(json.dumps(summary_data, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -473,27 +476,22 @@ class ExplorerAgent:
         except Exception as e_sum:
             logger.debug(f"保存 summary.json 异常: {e_sum}")
 
-    def _guarantee_artifacts_exist(self, steps_taken: int, planner_steps: int, elapsed: float):
-        """保底核验：即使前面步骤发生严重崩溃，也必须确保 summary.json 和 report.html 存在"""
-        try:
-            report_file = self.run_dir / "report.html"
-            if not report_file.exists():
-                logger.info("🛠️ [Rescue] 正在执行保底报告生成...")
+    def _guarantee_artifacts_exist(self, steps_taken: int, planner_steps: int, elapsed: float, is_fused: bool = False):
+        """保底核验：即使前面步骤发生严重崩溃，也必须确保结构化 summary.json 存在"""
+        sum_path = self.run_dir / "summary.json"
+        if not sum_path.exists():
+            try:
                 from utils.report_generator import ReportGenerator
-                reporter = ReportGenerator(self.run_dir)
-                reporter.generate_html(disable_push=True, update_hub=True)
-        except Exception as e:
-            logger.error(f"保底报告生成失败: {e}")
-
-        try:
+                ReportGenerator(self.run_dir).export_summary_json(status="fused" if is_fused else "completed")
+            except Exception:
+                pass
+        if not sum_path.exists():
             self._ensure_summary_json(
-                status="completed",
+                status="fused" if is_fused else "completed",
                 steps_taken=steps_taken,
                 planner_steps=planner_steps,
                 elapsed=elapsed
             )
-        except Exception:
-            pass
 
     def _cleanup_post_run(self):
         """
@@ -664,10 +662,11 @@ class ExplorerAgent:
         try:
             from utils.report_generator import ReportGenerator
             reporter = ReportGenerator(self.run_dir)
-            report_file = reporter.generate_html()
-            logger.info(f"📊 冒烟巡检大盘已生成: file:///{report_file.as_posix()}")
+            sum_file = reporter.export_summary_json(status="completed")
+            if sum_file:
+                logger.info(f"📊 冒烟巡检概览已落盘: {sum_file.name} (如需 HTML 报告请在平台按需生成)")
         except Exception as rep_err:
-            logger.error(f"生成冒烟巡检报告失败: {rep_err}")
+            logger.error(f"导出冒烟巡检概览失败: {rep_err}")
 
         # 任务完成收尾自洁
         self._cleanup_post_run()

@@ -199,14 +199,23 @@ def sync_all_task_runs(db: Session) -> int:
             except Exception:
                 rel_p = f.name
 
+            # 仅当 report.html 物理存在时才记录 report_url，否则保持为 None
+            has_html_report = (f / "report.html").exists()
+            actual_report_url = f"/reports/runs/{rel_p}/report.html" if has_html_report else None
+
             # 核心防重：优先命中平台派发的业务任务，严禁新建影子记录
             existing = existing_by_run.get(rel_p) or existing_by_run.get(run_id) or existing_by_id.get(task_id)
 
             # ⚡ 核心极速优化：如果历史任务已入库且已有执行步数，直接毫秒级跳过，绝不重复解析磁盘大报告！
             if existing and (existing.total_steps or 0) > 0 and existing.duration and existing.duration != "未知":
+                changed_fast = False
                 if existing.run_dir != rel_p:
                     existing.run_dir = rel_p
-                    existing.report_url = f"/reports/runs/{rel_p}/report.html"
+                    changed_fast = True
+                if existing.report_url != actual_report_url:
+                    existing.report_url = actual_report_url
+                    changed_fast = True
+                if changed_fast:
                     synced_count += 1
                 continue
 
@@ -217,6 +226,10 @@ def sync_all_task_runs(db: Session) -> int:
             mode_val = "smoke" if run_id.startswith("smoke_") else ("case" if run_id.startswith("yaml_") else "explore")
             kpi = data.get("kpi", {})
 
+            # 确保 summary.json 存在（不生成 HTML）
+            if not (f / "summary.json").exists():
+                generator.export_summary_json(status="completed", data=data)
+
             start_dt = None
             if data.get("start_time"):
                 try:
@@ -226,6 +239,7 @@ def sync_all_task_runs(db: Session) -> int:
             if not start_dt:
                 start_dt = datetime.datetime.fromtimestamp(f.stat().st_mtime)
 
+            target_task_obj = existing
             if not existing:
                 env_trigger = "disk_sync"
                 env_task_name = f"巡检执行报告 · {run_id}"
@@ -249,7 +263,7 @@ def sync_all_task_runs(db: Session) -> int:
                     status="completed",
                     macro_objective=data.get("macro_objective") or "常规自动化巡检与探索",
                     run_dir=rel_p,
-                    report_url=f"/reports/runs/{rel_p}/report.html",
+                    report_url=actual_report_url,
                     exit_code=0,
                     start_time=start_dt,
                     duration=data.get("duration") or "未知",
@@ -264,6 +278,7 @@ def sync_all_task_runs(db: Session) -> int:
                 existing_by_id[task_id] = t_rec
                 existing_by_run[rel_p] = t_rec
                 existing_by_run[run_id] = t_rec
+                target_task_obj = t_rec
                 synced_count += 1
             else:
                 # 仅增量刷新指标，严格保留用户原本设置的有业务意义的名称
@@ -271,8 +286,8 @@ def sync_all_task_runs(db: Session) -> int:
                 if not existing.run_dir:
                     existing.run_dir = rel_p
                     changed = True
-                if not existing.report_url:
-                    existing.report_url = f"/reports/runs/{rel_p}/report.html"
+                if existing.report_url != actual_report_url:
+                    existing.report_url = actual_report_url
                     changed = True
                 new_bugs = kpi.get("bugs_count", 0)
                 new_steps = kpi.get("total_steps", 0)
@@ -288,6 +303,16 @@ def sync_all_task_runs(db: Session) -> int:
                     changed = True
                 if changed:
                     synced_count += 1
+
+            if target_task_obj:
+                try:
+                    from utils.evidence_index import persist_run_steps, index_run_evidences
+                    db.flush()
+                    if data.get("steps"):
+                        persist_run_steps(db, target_task_obj.id, data["steps"])
+                    index_run_evidences(db, target_task_obj.id, f)
+                except Exception as e_ev:
+                    logger.debug(f"同步步骤与证据索引跳过 ({f.name}): {e_ev}")
 
         except Exception as fe:
             logger.debug(f"同步运行目录 {f.name} 跳过: {fe}")

@@ -133,6 +133,17 @@ export function usePlatformStore() {
     // 预设任务库
     const presetTasks = ref([]);
 
+    // 全量多应用运行统计（来自后端全量数据库聚合，不受分页限制）
+    const appStats = ref([]);
+    const globalStats = ref({
+      total_runs: 0,
+      completed_runs: 0,
+      total_steps: 0,
+      total_bugs: 0,
+      active_bugs: 0
+    });
+    const generatingReportTaskId = ref('');
+
     // 预设任务库视图模式 (card 卡片 | list 列表，默认卡片)
     const presetViewMode = ref(localStorage.getItem('presetViewMode') || 'card');
     function setPresetViewMode(mode) {
@@ -1066,6 +1077,45 @@ export function usePlatformStore() {
 
 
 
+    async function fetchAppStats() {
+      try {
+        const res = await fetch(`${apiBase}/api/tasks/stats/apps`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.global) globalStats.value = data.global;
+          if (Array.isArray(data.apps)) appStats.value = data.apps;
+        }
+      } catch (e) {
+        console.error('获取全量多应用统计失败:', e);
+      }
+    }
+
+    async function generateTaskReport(task) {
+      if (!task || !task.id || generatingReportTaskId.value) return;
+      generatingReportTaskId.value = task.id;
+      try {
+        const res = await fetch(`${apiBase}/api/tasks/${encodeURIComponent(task.id)}/report/generate`, {
+          method: 'POST'
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          showToast('生成报告失败', data.detail || '无法生成该任务报告', 'error', 5000);
+          return;
+        }
+        task.report_url = data.report_url;
+        const matched = tasks.value.find(t => t.id === task.id);
+        if (matched) matched.report_url = data.report_url;
+        if (activeTask.value && activeTask.value.id === task.id) {
+          activeTask.value.report_url = data.report_url;
+        }
+        showToast('报告已生成', '单次交互式 HTML 报告已按需生成，可点击「查看报告」打开。', 'success', 4000);
+      } catch (e) {
+        showToast('生成报告异常', String(e), 'error', 5000);
+      } finally {
+        generatingReportTaskId.value = '';
+      }
+    }
+
     async function fetchTasks() {
 
       try {
@@ -1073,6 +1123,7 @@ export function usePlatformStore() {
         const res = await fetch(`${apiBase}/api/tasks?limit=200`);
 
         tasks.value = await res.json();
+        fetchAppStats();
         if (taskPage.value > totalTaskPages.value) {
           taskPage.value = totalTaskPages.value;
           taskPageJump.value = totalTaskPages.value;
@@ -4438,7 +4489,14 @@ export function usePlatformStore() {
       predictedAffectedModules,
       openMergeBugModal,
       closeMergeBugModal,
-      submitMergeBug
+      submitMergeBug,
+
+      // 全量多应用统计与按需报告生成
+      appStats,
+      globalStats,
+      generatingReportTaskId,
+      fetchAppStats,
+      generateTaskReport
 
     };
 

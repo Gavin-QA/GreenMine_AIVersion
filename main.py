@@ -280,9 +280,11 @@ def run_yaml_mode(driver: ElectronDriver, vision_agent: VisionAgent, cases_to_ru
         except Exception as api_err:
             logger.warning(f"⚠️ 导出接口大盘异常: {api_err}")
             
-        ReportGenerator(get_run_dir()).generate_html()
+        ReportGenerator(get_run_dir()).export_summary_json(
+            status="completed" if success_count == len(cases_to_run) else "failed"
+        )
     except Exception as e:
-        logger.error(f"❌ 生成 YAML 测试报告失败: {e}")
+        logger.error(f"❌ 导出 YAML 测试概览失败: {e}")
 
     if success_count < len(cases_to_run):
         sys.exit(1)

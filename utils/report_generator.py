@@ -797,32 +797,9 @@ class ReportGenerator:
         logger.info(f"🎉 离线交互式报告已生成: {out}")
 
         # 同步生成并落盘一份全量 summary.json，保全执行指标与 KPI
-        try:
-            summary_file = self.run_dir / "summary.json"
-            kpi_dict = data.get("kpi", {})
-            summary_content = {
-                "run_id": data.get("run_id"),
-                "app": data.get("app"),
-                "app_name": data.get("app_name"),
-                "status": "completed",
-                "start_time": data.get("start_time"),
-                "end_time": data.get("end_time"),
-                "duration": data.get("duration"),
-                "total_steps": kpi_dict.get("total_steps", len(data.get("steps", []))),
-                "planner_phases": kpi_dict.get("planner_phases", 0),
-                "page_coverage_rate": kpi_dict.get("page_coverage_rate", 0.0),
-                "bugs_count": kpi_dict.get("bugs_count", len(data.get("bugs", []))),
-                "apis_count": kpi_dict.get("apis_count", 0),
-                "yaml_steps_count": kpi_dict.get("yaml_steps_count", 0),
-                "report_url": f"/reports/runs/{self.run_dir.name}/report.html",
-                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            }
-            summary_file.write_text(json.dumps(summary_content, ensure_ascii=False, indent=2), encoding="utf-8")
-            logger.info(f"✅ 全局指标概览已落盘: {summary_file}")
-        except Exception as e_sum:
-            logger.debug(f"落盘 summary.json 异常: {e_sum}")
+        self.export_summary_json(status="completed", data=data)
 
-        # 自动同步刷新全局门户首页 reports/runs/index.html
+        # 自动同步刷新全局门户首页 reports/runs/index.html (仅当显式开启 update_hub 时)
         if update_hub:
             try:
                 from utils.report_hub import ReportHub
@@ -835,6 +812,44 @@ class ReportGenerator:
             self._send_feishu_webhook(data)
 
         return out
+
+    def export_summary_json(self, status: str = "completed", data: Optional[dict] = None) -> Optional[Path]:
+        """仅解析运行日志与产物并落盘结构化 summary.json，不渲染 HTML 也不重建全局门户"""
+        try:
+            if data is None:
+                data = self.parse_run_data()
+            summary_file = self.run_dir / "summary.json"
+            kpi_dict = data.get("kpi", {})
+            report_file = self.run_dir / "report.html"
+            try:
+                rel_path = self.run_dir.resolve().relative_to(RUNS_DIR.resolve()).as_posix()
+            except Exception:
+                rel_path = self.run_dir.name
+
+            summary_content = {
+                "run_id": data.get("run_id") or self.run_dir.name,
+                "app": data.get("app"),
+                "app_name": data.get("app_name"),
+                "status": status,
+                "start_time": data.get("start_time"),
+                "end_time": data.get("end_time"),
+                "duration": data.get("duration"),
+                "total_steps": kpi_dict.get("total_steps", len(data.get("steps", []))),
+                "planner_phases": kpi_dict.get("planner_phases", 0),
+                "page_coverage_rate": kpi_dict.get("page_coverage_rate", 0.0),
+                "bugs_count": kpi_dict.get("bugs_count", len(data.get("bugs", []))),
+                "apis_count": kpi_dict.get("apis_count", 0),
+                "yaml_steps_count": kpi_dict.get("yaml_steps_count", 0),
+                "report_generated": report_file.exists(),
+                "report_url": f"/reports/runs/{rel_path}/report.html" if report_file.exists() else None,
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            }
+            summary_file.write_text(json.dumps(summary_content, ensure_ascii=False, indent=2), encoding="utf-8")
+            logger.info(f"✅ 结构化运行概览已落盘: {summary_file}")
+            return summary_file
+        except Exception as e_sum:
+            logger.debug(f"落盘 summary.json 异常: {e_sum}")
+            return None
 
     def _send_feishu_webhook(self, data: dict):
         webhook_url = None

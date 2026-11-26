@@ -1334,7 +1334,7 @@
       overflow-y: auto;
     }
   </style>
-  <script src="{{ hub_root_rel }}runs_data.js"></script>
+  <script src="{{ hub_root_rel }}runs_data.js" onerror="this.remove()"></script>
 </head>
 
 <body>
@@ -1347,7 +1347,7 @@
           style="background: linear-gradient(135deg, rgba(0, 210, 255, 0.2), rgba(58, 123, 213, 0.2)); border: 1px solid #00d2ff; color: #00d2ff; font-weight: 700; margin-bottom: 8px;">
           <span style="font-size: 16px;">⚡</span> 进入 AI 自动化测试平台
         </a>
-        <a href="{{ hub_root_rel }}index.html" class="back-btn">
+        <a href="{{ hub_root_rel }}index.html" id="hubBackBtn" class="back-btn">
           <span style="font-size: 16px;">⬅️</span> 返回测试报告平台
         </a>
         <div style="font-size: 14px; font-weight: 700; color: #fff; margin-top: 8px;">📋 历史测试报告导航</div>
@@ -2746,11 +2746,40 @@
       window.URL.revokeObjectURL(url);
     }
 
-    // 页面初始化渲染第一页
+    // 页面初始化渲染侧边栏及平台返回导航自适应
+    (function initPlatformLinks() {
+      const hubBackBtn = document.getElementById('hubBackBtn');
+      if (hubBackBtn && window.location.protocol.startsWith('http')) {
+        hubBackBtn.href = '/';
+        hubBackBtn.innerHTML = '<span style="font-size: 16px;">⬅️</span> 返回自动化测试平台';
+      }
+    })();
+
     function renderSidebar() {
       const sidebarList = document.getElementById('sidebarList');
       if (typeof window.GLOBAL_RUNS_LIST === 'undefined' || !window.GLOBAL_RUNS_LIST.length) {
-          sidebarList.innerHTML = '<div style="color:var(--text-dim);font-size:12px;padding:12px;text-align:center;">暂无其他历史记录<br>(或未通过大盘构建)</div>';
+          if (window.location.protocol.startsWith('http')) {
+              fetch('/api/tasks?limit=40').then(r => r.json()).then(items => {
+                  if (Array.isArray(items) && items.length) {
+                      window.GLOBAL_RUNS_LIST = items.filter(t => t.report_url).map(t => ({
+                          run_id: (t.run_dir || t.id || '').split('/').pop(),
+                          app: t.app_name,
+                          report_url: t.report_url,
+                          kpi: { total_steps: t.total_steps || 0, bugs_count: t.bugs_count || 0 },
+                          mtime: t.start_time ? new Date(t.start_time).getTime() : 0
+                      }));
+                      if (window.GLOBAL_RUNS_LIST.length) {
+                          renderSidebar();
+                          return;
+                      }
+                  }
+                  sidebarList.innerHTML = '<div style="color:var(--text-dim);font-size:12px;padding:12px;text-align:center;">暂无其他已生成报告</div>';
+              }).catch(() => {
+                  sidebarList.innerHTML = '<div style="color:var(--text-dim);font-size:12px;padding:12px;text-align:center;">单次独立报告模式</div>';
+              });
+              return;
+          }
+          sidebarList.innerHTML = '<div style="color:var(--text-dim);font-size:12px;padding:12px;text-align:center;">单次独立报告模式<br>(离线导出时包含全量导航)</div>';
           return;
       }
       

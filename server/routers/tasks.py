@@ -245,7 +245,7 @@ def stop_task_execution(
 
 
 def _async_cleanup_disk_and_hub(target_dir_str: Optional[str]):
-    """后台异步抹除物理磁盘产物并增量重构大盘门户，彻底消除 HTTP 阻塞"""
+    """后台异步抹除物理磁盘产物，彻底消除 HTTP 阻塞（不再重建静态门户 index.html）"""
     import shutil
     from utils.paths import RUNS_DIR
     if target_dir_str:
@@ -258,14 +258,6 @@ def _async_cleanup_disk_and_hub(target_dir_str: Optional[str]):
                 logger.warning(f"⚠️ [TaskDelete-Async] 目录 {p} 不在 reports/runs/ 围栏内，跳过清理以防误伤！")
         except Exception as e:
             logger.error(f"后台异步删除物理磁盘产物失败: {e}")
-
-    # 异步重构大盘报告，确保大盘 HTML 列表同步剔除
-    try:
-        from utils.report_hub import ReportHub
-        ReportHub().build_index_html()
-        logger.info("📊 [TaskDelete-Async] 大盘统一门户首页后台异步重构完成")
-    except Exception as he:
-        logger.debug(f"后台重构大盘报告通知 (可忽略): {he}")
 
 
 @router.delete(
@@ -549,5 +541,220 @@ def get_task_env_info(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"读取环境基线快照失败: {e}")
+
+
+@router.get(
+    "/api/tasks/stats/apps",
+    tags=["2. 巡检任务生命周期调度"],
+    summary="全量多应用历史运行统计聚合",
+    description="直接从数据库全量历史记录聚合各矿山应用的累计运行次数、探索步数、总缺陷数与当前激活缺陷数（不受列表分页限制）。",
+)
+def get_apps_run_stats(db: Session = Depends(get_db)):
+    """聚合全量历史任务与缺陷数据，供 Vue 首页展示全局与分矿山统计"""
+    from sqlalchemy import func
+    from config.settings import settings
+
+    # 1. 全量任务聚合 (不分页)
+    task_rows = (
+        db.query(
+            TaskRun.app_name,
+            func.count(TaskRun.id).label("runs_count"),
+            func.coalesce(func.sum(TaskRun.total_steps), 0).label("total_steps"),
+        )
+        .group_by(TaskRun.app_name)
+        .all()
+    )
+
+    completed_rows = (
+        db.query(TaskRun.app_name, func.count(TaskRun.id))
+        .filter(TaskRun.status == "completed")
+        .group_by(TaskRun.app_name)
+        .all()
+    )
+    completed_by_app = {str(a or "").lower(): int(c or 0) for a, c in completed_rows}
+
+    # 2. 全量缺陷聚合 (不分页，按应用统计总缺陷与激活缺陷)
+    bug_total_rows = (
+        db.query(BugRecord.app_name, func.count(BugRecord.id))
+        .group_by(BugRecord.app_name)
+        .all()
+    )
+    bug_active_rows = (
+        db.query(BugRecord.app_name, func.count(BugRecord.id))
+        .filter(BugRecord.status == "激活")
+        .group_by(BugRecord.app_name)
+        .all()
+    )
+    bugs_by_app = {str(a or "").lower(): int(c or 0) for a, c in bug_total_rows}
+    active_bugs_by_app = {str(a or "").lower(): int(c or 0) for a, c in bug_active_rows}
+
+    # 3. 整合配置中的矿山显示名称
+    apps_cfg = getattr(settings, "apps_config", {}) or {}
+    default_names = {
+        "zhaiwan": "寨湾矿山",
+        "liwutong": "里伍铜矿",
+        "tianrui": "四川天瑞",
+        "honglin": "宏磷矿山",
+        "yulinxi": "鱼林溪矿山",
+    }
+
+    app_stats_map: Dict[str, Dict[str, Any]] = {}
+
+    def _ensure_app(key: str):
+        k = (key or "zhaiwan").lower()
+        if k not in app_stats_map:
+            cfg_item = apps_cfg.get(k) or {}
+            disp = cfg_item.get("name") or default_names.get(k) or k
+            app_stats_map[k] = {
+                "app_name": k,
+                "display_name": disp,
+                "runs_count": 0,
+                "completed_runs": 0,
+                "total_steps": 0,
+                "bugs_count": 0,
+                "active_bugs_count": 0,
+            }
+        return app_stats_map[k]
+
+    for app_key in apps_cfg.keys():
+        _ensure_app(app_key)
+
+    for app_key, r_cnt, s_sum in task_rows:
+        item = _ensure_app(app_key)
+        item["runs_count"] += int(r_cnt or 0)
+        item["total_steps"] += int(s_sum or 0)
+        item["completed_runs"] = completed_by_app.get(item["app_name"], 0)
+
+    for app_key, b_cnt in bugs_by_app.items():
+        item = _ensure_app(app_key)
+        item["bugs_count"] = b_cnt
+
+    for app_key, ab_cnt in active_bugs_by_app.items():
+        item = _ensure_app(app_key)
+        item["active_bugs_count"] = ab_cnt
+
+    apps_list = sorted(
+        app_stats_map.values(),
+        key=lambda x: (x["runs_count"], x["total_steps"]),
+        reverse=True,
+    )
+
+    global_summary = {
+        "total_runs": sum(x["runs_count"] for x in apps_list),
+        "completed_runs": sum(x["completed_runs"] for x in apps_list),
+        "total_steps": sum(x["total_steps"] for x in apps_list),
+        "total_bugs": sum(x["bugs_count"] for x in apps_list),
+        "active_bugs": sum(x["active_bugs_count"] for x in apps_list),
+    }
+
+    return {
+        "global": global_summary,
+        "apps": apps_list,
+    }
+
+
+@router.post(
+    "/api/tasks/{task_id}/report/generate",
+    tags=["2. 巡检任务生命周期调度"],
+    summary="按需生成指定任务的单次 HTML 报告",
+    description="仅针对指定任务的运行目录按需渲染 report.html，不重建全局门户，也不自动触发飞书群通知。",
+)
+def generate_single_task_report(
+    task_id: str = FastPath(..., description="待生成报告的任务全局识别码"),
+    db: Session = Depends(get_db),
+):
+    task = db.query(TaskRun).filter(TaskRun.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail=f"未找到任务记录: {task_id}")
+
+    target_dir = None
+    if task.run_dir:
+        cand = RUNS_DIR / task.run_dir
+        if cand.exists() and cand.is_dir():
+            target_dir = cand
+    if not target_dir:
+        clean_id = task.id.replace("task_", "")
+        for prefix in ["", "explore_", "smoke_", "yaml_"]:
+            cand_id = f"{prefix}{clean_id}" if prefix else clean_id
+            cand = find_run_dir(cand_id)
+            if cand and cand.exists() and cand.is_dir():
+                target_dir = cand
+                break
+
+    if not target_dir:
+        raise HTTPException(status_code=404, detail="该任务尚未关联物理运行目录，无法生成报告")
+
+    try:
+        from utils.report_generator import ReportGenerator
+        from utils.evidence_index import index_run_evidences
+
+        reporter = ReportGenerator(target_dir)
+        out_html = reporter.generate_html(disable_push=True, update_hub=False)
+        rel_path = target_dir.resolve().relative_to(RUNS_DIR.resolve()).as_posix()
+        report_url = f"/reports/runs/{rel_path}/report.html"
+
+        task.run_dir = rel_path
+        task.report_url = report_url
+        db.commit()
+
+        # 更新证据索引，纳入新生成的 report.html
+        try:
+            index_run_evidences(db, task.id, target_dir)
+        except Exception:
+            pass
+
+        return {
+            "code": 200,
+            "success": True,
+            "task_id": task.id,
+            "run_dir": rel_path,
+            "report_url": report_url,
+            "report_file": str(out_html),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"生成单次报告失败: {e}")
+
+
+@router.get(
+    "/api/tasks/{task_id}/evidences",
+    tags=["2. 巡检任务生命周期调度"],
+    summary="查询指定任务的证据元数据索引与步骤持久化计数",
+    description="返回数据库中记录的证据文件元数据（类型、本地路径、归档状态、大小与 SHA-256 校验码）以及 StepRecord 持久化数量。",
+)
+def get_task_evidences(
+    task_id: str = FastPath(..., description="任务全局识别码"),
+    db: Session = Depends(get_db),
+):
+    from ..models import EvidenceRecord, StepRecord
+
+    task = db.query(TaskRun).filter(TaskRun.id == task_id).first()
+    if not task:
+        raise HTTPException(status_code=404, detail=f"未找到任务记录: {task_id}")
+
+    ev_rows = db.query(EvidenceRecord).filter(EvidenceRecord.task_id == task_id).all()
+    steps_count = db.query(StepRecord).filter(StepRecord.task_id == task_id).count()
+
+    return {
+        "task_id": task_id,
+        "run_dir": task.run_dir,
+        "report_url": task.report_url,
+        "persisted_steps_count": steps_count,
+        "evidences_count": len(ev_rows),
+        "evidences": [
+            {
+                "id": e.id,
+                "evidence_type": e.evidence_type,
+                "file_name": e.file_name,
+                "local_path": e.local_path,
+                "archive_path": e.archive_path,
+                "archive_verified": bool(e.archive_verified),
+                "file_size": e.file_size,
+                "sha256": e.sha256,
+                "is_cleaned": bool(e.is_cleaned),
+            }
+            for e in ev_rows
+        ],
+    }
+
 
 

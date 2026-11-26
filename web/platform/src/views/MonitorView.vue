@@ -53,11 +53,16 @@
               </button>
 
               <a v-if="activeTask.report_url" :href="formatReportUrl(activeTask.report_url)" target="_blank"
-                class="btn btn-secondary" style="margin-left: 8px;">
-
-                📑 查看专属报告
-
+                class="btn btn-secondary" style="margin-left: 8px; border-color: rgba(16, 185, 129, 0.45); color: #34d399;">
+                📑 查看报告
               </a>
+              <button v-else-if="activeTask.run_dir && activeTask.status !== 'running'" type="button"
+                class="btn btn-secondary"
+                style="margin-left: 8px; border-color: rgba(99, 102, 241, 0.45); color: #a5b4fc;"
+                :disabled="generatingReportTaskId === activeTask.id"
+                @click="generateTaskReport(activeTask)">
+                {{ generatingReportTaskId === activeTask.id ? '⏳ 生成中...' : '📊 生成报告' }}
+              </button>
 
             </div>
 

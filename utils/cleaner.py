@@ -264,13 +264,35 @@ def clean_temp_screenshots(
     quality: int = 65,
     protect_active_bugs: bool = True,
     clean_resolved_bug_shots: bool = False,
+    archive_dir: str = None,
 ) -> dict:
-    """安全清理或原地 WebP 压缩过程截图（可选同时清理已关闭/误报缺陷截图，永久保护激活与已提单缺陷截图）"""
+    """安全清理或原地 WebP 压缩过程截图（删除本地原件前必须确认存在可靠归档副本；未配置归档则保留原件）"""
     import re as _re
 
     if not RUNS_DIR.exists():
         print("未检测到 reports/runs/ 目录。")
-        return {"cleaned_files": 0, "freed_bytes": 0, "freed_human": "0.00 B", "protected_runs": [], "affected_runs": [], "dry_run": dry_run}
+        return {
+            "cleaned_files": 0,
+            "freed_bytes": 0,
+            "freed_human": "0.00 B",
+            "protected_runs": [],
+            "affected_runs": [],
+            "skipped_no_archive": 0,
+            "archive_configured": False,
+            "dry_run": dry_run,
+        }
+
+    # 解析可靠的归档目标目录 (参数 > 环境变量 > config.yaml)
+    resolved_archive_root = None
+    raw_arch = archive_dir or os.environ.get("EVIDENCE_ARCHIVE_DIR", "").strip()
+    if not raw_arch:
+        try:
+            from config.settings import settings
+            raw_arch = str(getattr(settings, "evidence_archive_dir", "") or "").strip()
+        except Exception:
+            raw_arch = ""
+    if raw_arch:
+        resolved_archive_root = Path(raw_arch)
 
     cutoff_date = datetime.now() - timedelta(days=retain_days)
     run_folders = get_all_run_folders()
@@ -279,10 +301,32 @@ def clean_temp_screenshots(
 
     cleaned_bytes = 0
     cleaned_files = 0
+    skipped_no_archive = 0
     protected_runs = []
 
-    mode_desc = "WebP 原地高压缩瘦身" if compress_webp else "过期临时大图清理"
+    # 预先加载数据库中的已验证归档索引 (如果存在)
+    verified_db_archives = {}
+    db_session = None
+    if not compress_webp:
+        try:
+            from server.database import SessionLocal
+            from server.models import EvidenceRecord
+            db_session = SessionLocal()
+            for ev in db_session.query(EvidenceRecord).filter(EvidenceRecord.archive_verified == True).all():
+                if ev.archive_path and Path(ev.archive_path).exists():
+                    verified_db_archives[ev.local_path] = ev.archive_path
+        except Exception:
+            if db_session:
+                db_session.close()
+                db_session = None
+
+    mode_desc = "WebP 原地高压缩瘦身" if compress_webp else "过期临时大图手动清理"
     print(f"\n🧹 启动{mode_desc}程序 | 保留天数: {retain_days} 天 (早于 {cutoff_date.strftime('%Y-%m-%d')} 的运行将处理)")
+    if not compress_webp:
+        if resolved_archive_root:
+            print(f"📦 归档校验目录已就绪: {resolved_archive_root} (删除原件前将逐一核验 SHA-256 归档副本)")
+        else:
+            print("⚠️ 未配置归档目录 (EVIDENCE_ARCHIVE_DIR)：为确保证据可追查，仅跳过无归档原件，不会删除本地文件！")
     if protect_active_bugs and not compress_webp:
         print("🛡️ 激活 Bug 保护盾已开启：含未处理「激活」Bug 的报告将保留上下文过程截图。")
     if clean_resolved_bug_shots:
@@ -297,6 +341,8 @@ def clean_temp_screenshots(
             from concurrent.futures import ThreadPoolExecutor
         except ImportError:
             print("❌ 缺少 Pillow (PIL) 库，无法执行 WebP 压缩！")
+            if db_session:
+                db_session.close()
             return {"cleaned_files": 0, "freed_bytes": 0, "freed_human": "0.00 B", "protected_runs": [], "error": "Missing PIL"}
 
     img_exts = (".png", ".jpg", ".jpeg", ".webp")
@@ -323,7 +369,7 @@ def clean_temp_screenshots(
         entry["files"].append(filename)
 
     def _process_shot_file(run_id: str, run_root: Path, shot: Path, display_name: str):
-        nonlocal cleaned_bytes, cleaned_files
+        nonlocal cleaned_bytes, cleaned_files, skipped_no_archive
         file_sz = shot.stat().st_size
         if compress_webp:
             if file_sz <= 450 * 1024:
@@ -336,14 +382,48 @@ def clean_temp_screenshots(
             else:
                 compress_targets.append((run_id, run_root, shot, display_name, file_sz))
         else:
-            cleaned_bytes += file_sz
-            cleaned_files += 1
-            _record_file(run_id, run_root, display_name, file_sz)
-            if not dry_run:
-                try:
-                    shot.unlink()
-                except Exception as e:
-                    print(f"删除失败: {shot} ({e})")
+            # 严格归档守卫：删除原件前必须确认文件已有可靠归档副本
+            try:
+                rel_key = shot.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
+            except ValueError:
+                rel_key = str(shot).replace("\\", "/")
+
+            has_db_archive = rel_key in verified_db_archives
+            if not has_db_archive and not resolved_archive_root:
+                # 既无已有已校验归档副本，也未配置外部归档目录 -> 坚决保留本地原件！
+                skipped_no_archive += 1
+                return
+
+            if dry_run:
+                cleaned_bytes += file_sz
+                cleaned_files += 1
+                _record_file(run_id, run_root, display_name, file_sz)
+                return
+
+            archived_ok = has_db_archive
+            archived_dest = verified_db_archives.get(rel_key)
+            if not archived_ok and resolved_archive_root:
+                from utils.evidence_index import verify_or_create_archive
+                archived_ok, archived_dest = verify_or_create_archive(shot, archive_root=resolved_archive_root, run_id=run_id)
+
+            if not archived_ok:
+                skipped_no_archive += 1
+                return
+
+            try:
+                shot.unlink()
+                cleaned_bytes += file_sz
+                cleaned_files += 1
+                _record_file(run_id, run_root, display_name, file_sz)
+                if db_session is not None:
+                    from server.models import EvidenceRecord
+                    ev_row = db_session.query(EvidenceRecord).filter(EvidenceRecord.local_path == rel_key).first()
+                    if ev_row:
+                        ev_row.archive_path = archived_dest
+                        ev_row.archive_verified = True
+                        ev_row.is_cleaned = True
+            except Exception as e:
+                print(f"删除失败: {shot} ({e})")
 
     for r in run_folders:
         mtime = datetime.fromtimestamp(r.stat().st_mtime)
@@ -416,6 +496,16 @@ def clean_temp_screenshots(
         print(f"🛡️ 已保护 {len(protected_runs)} 个含「激活」Bug 的报告目录（完整保留上下文过程图）：")
         for pr in protected_runs:
             print(f"   ⏭️ {pr['run_id']} (关联激活缺陷: {', '.join(pr['bug_ids'])})")
+    if db_session is not None:
+        try:
+            db_session.commit()
+        except Exception:
+            pass
+        finally:
+            db_session.close()
+
+    if skipped_no_archive > 0:
+        print(f"🛡️ 归档守卫生效：已保留 {skipped_no_archive} 个无可靠归档副本的本地原始文件。")
     print("🔒 安全保障已生效：所有 Bug 崩溃现场截图、检查点记忆(checkpoint)、数据 JSON 及日志均已 100% 完整保留！\n", flush=True)
 
     return {
@@ -427,6 +517,8 @@ def clean_temp_screenshots(
         "protect_active_bugs": protect_active_bugs,
         "protected_runs": protected_runs,
         "protected_count": len(protected_runs),
+        "skipped_no_archive": skipped_no_archive,
+        "archive_configured": bool(resolved_archive_root),
         "affected_runs": affected_runs,
         "dry_run": dry_run,
     }
@@ -438,6 +530,7 @@ def main():
     parser.add_argument("--retain-days", type=int, default=None, help="保留最近 N 天的过程截图，更早的临时截图将被安全清理或压缩（推荐 7）")
     parser.add_argument("--compress-webp", action="store_true", help="不删除文件，而是将膨胀的过程大图原地压缩为 WebP 格式（体积缩减 ~85%%）")
     parser.add_argument("--quality", type=int, default=65, help="WebP 压缩画质 (1-100，默认 65)")
+    parser.add_argument("--archive-dir", type=str, default=None, help="外部可靠归档目录（删除原件前必须核验该目录下已存在完整副本）")
     parser.add_argument("--force", action="store_true", help="强制清理，忽略激活 Bug 保护盾")
     parser.add_argument("--dry-run", action="store_true", help="演练模式，仅计算可释放空间，不执行实际删除或覆盖")
     args = parser.parse_args()
@@ -445,7 +538,7 @@ def main():
     if args.info or (args.retain_days is None and not args.compress_webp):
         print_disk_usage_info()
         if args.retain_days is None and not args.compress_webp:
-            print("💡 提示: 可通过 'python utils/cleaner.py --retain-days 7' 安全清理 7 天前的临时过程截图。")
+            print("💡 提示: 可通过 'python utils/cleaner.py --retain-days 7 --archive-dir <归档目录>' 安全归档并清理 7 天前的临时过程截图。")
             print("💡 或通过 'python utils/cleaner.py --compress-webp --retain-days 0' 将所有膨胀大图原地压缩为 WebP。\n")
         return
 
@@ -456,6 +549,7 @@ def main():
         compress_webp=args.compress_webp,
         quality=args.quality,
         protect_active_bugs=not args.force,
+        archive_dir=args.archive_dir,
     )
 
 

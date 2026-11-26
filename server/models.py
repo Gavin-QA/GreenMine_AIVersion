@@ -79,6 +79,7 @@ class TaskRun(Base):
     bugs = relationship("BugRecord", back_populates="task")
     metrics = relationship("PerformanceMetric", back_populates="task", cascade="all, delete-orphan")
     queue_items = relationship("TaskQueueItem", back_populates="task", cascade="all, delete-orphan")
+    evidences = relationship("EvidenceRecord", back_populates="task", cascade="all, delete-orphan")
 
 
 class StepRecord(Base):
@@ -345,6 +346,27 @@ class SchedulePlan(Base):
     updated_at = Column(DateTime, default=datetime.datetime.now, onupdate=datetime.datetime.now)
 
     preset = relationship("PresetTaskRecord")
+
+
+class EvidenceRecord(Base):
+    """运行证据文件元数据索引表 (数据库仅存索引与校验，原始大图与完整日志保留于文件存储)"""
+    __tablename__ = "evidence_records"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    task_id = Column(String(64), ForeignKey("task_runs.id"), nullable=False, index=True)
+    run_id = Column(String(64), nullable=False, index=True)
+    evidence_type = Column(String(32), nullable=False, index=True)  # log, screenshot, bug_screenshot, api_registry, memory_timeline, summary, report_html, yaml_case, page_tree
+    file_name = Column(String(256), nullable=False)
+    local_path = Column(String(512), nullable=False)
+    archive_path = Column(String(512), nullable=True)
+    archive_verified = Column(Boolean, default=False)
+    file_size = Column(Integer, default=0)
+    sha256 = Column(String(64), nullable=True)
+    is_cleaned = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    task = relationship("TaskRun", back_populates="evidences")
+
 
 
 

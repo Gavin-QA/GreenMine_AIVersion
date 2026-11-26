@@ -30,20 +30,8 @@ router = APIRouter()
 @router.get("/report-hub", include_in_schema=False)
 @router.get("/reports-hub", include_in_schema=False)
 def redirect_to_report_hub():
-    """统一重定向至自动化巡检全量大盘门户首页"""
-
-    index_file = REPORTS_DIR / "runs" / "index.html"
-
-    if not index_file.exists():
-        try:
-            from utils.report_hub import ReportHub
-
-            ReportHub().build_index_html()
-
-        except Exception as e:
-            logger.warning(f"自动构建大盘首页警告: {e}")
-
-    return RedirectResponse(url="/reports/runs/index.html", status_code=302)
+    """日常导航统一返回 Vue 自动化测试平台（不再因页面访问而自动生成静态门户）"""
+    return RedirectResponse(url="/", status_code=302)
 
 
 @router.get("/", include_in_schema=False)

@@ -287,8 +287,8 @@ class TaskManager:
                     else:
                         task.error_message = f"Process exited with non-zero code {exit_code}"
 
-                # 尝试扫描最新的 reports/runs/zhaiwan 目录回填产物
-                self._enrich_task_metrics_from_runs(task)
+                # 从磁盘运行目录 (summary.json / 运行日志) 回填产物指标，不依赖任何 HTML 或 runs_data.js
+                self._enrich_task_metrics_from_runs(task, db=db)
                 db.commit()
 
                 # RPA 执行器生命周期联动：同步更新队列项状态
@@ -301,49 +301,14 @@ class TaskManager:
                 self.active_processes.pop(task_id, None)
             db.close()
 
-    def _enrich_task_metrics_from_runs(self, task: TaskRun):
-        """从对应应用的专属运行目录中精准同步统计指标，彻底杜绝多应用串台错挂"""
+    def _enrich_task_metrics_from_runs(self, task: TaskRun, db=None):
+        """从对应应用的专属运行目录 (summary.json / 运行日志) 中精准同步统计指标，不依赖 HTML 或 runs_data.js"""
         try:
-            import json
-            runs_data_path = PROJECT_ROOT / "reports" / "runs" / "runs_data.js"
-            if not runs_data_path.exists():
-                return
-            text = runs_data_path.read_text(encoding="utf-8")
-            prefix = "window.GLOBAL_RUNS_LIST = "
-            if not text.startswith(prefix):
-                return
-            clean_text = text[len(prefix):].rstrip().rstrip(";")
-            runs = json.loads(clean_text)
-            if not runs:
-                return
-
-            # 1. 严格过滤：必须属于当前任务的目标应用 (app_name)
             target_app = (task.app_name or "").lower()
-            app_matched_runs = [r for r in runs if (r.get("app") or "").lower() == target_app]
-
-            # 2. 时间窗口防呆：候选产物的起始时间必须吻合当前任务的执行时间 (允许3分钟容差)
-            task_start = task.start_time
-            matched_run = None
-            if task_start:
-                for r in app_matched_runs:
-                    raw_st = r.get("start_time")
-                    if raw_st:
-                        try:
-                            st = datetime.datetime.strptime(raw_st.strip()[:19], "%Y-%m-%d %H:%M:%S")
-                            if st >= (task_start - datetime.timedelta(minutes=3)):
-                                matched_run = r
-                                break
-                        except Exception:
-                            pass
-            if not matched_run and task.status == "completed" and app_matched_runs:
-                matched_run = app_matched_runs[0]
-
-            # 3. 磁盘兜底挽救机制：若 runs_data.js 未及时收录或任务异常中断，直接穿透扫描磁盘产物目录
-            if not matched_run:
-                matched_run = self._find_run_on_disk(target_app, task_start)
+            matched_run = self._find_run_on_disk(target_app, task.start_time)
 
             if not matched_run:
-                logger.info(f"任务 [{task.id}] 运行失败或未生成属于该任务的独立有效产物，不覆写运行目录")
+                logger.info(f"任务 [{task.id}] 未找到属于该任务的独立运行目录，不覆写运行指标")
                 return
 
             kpi = matched_run.get("kpi", {})
@@ -353,18 +318,29 @@ class TaskManager:
             task.bugs_count = kpi.get("bugs_count", 0)
             task.apis_count = kpi.get("apis_count", 0)
             task.yaml_steps_count = kpi.get("yaml_steps_count", 0)
-            raw_report_url = matched_run.get("report_url", "")
-            # 规范化转换为以 /reports/runs/ 开头的绝对路径，防止相对路径在不同路由层级解析错位
-            if raw_report_url:
-                cleaned = raw_report_url.lstrip(".").lstrip("/")
-                task.report_url = f"/reports/runs/{cleaned}" if not cleaned.startswith("reports/") else f"/{cleaned}"
             task.run_dir = matched_run.get("rel_path")
-            logger.info(f"✅ 成功为任务 [{task.id}] 精准挂载产物: {task.run_dir}")
+
+            # report.html 未生成时 report_url 必须保持为 None，绝不写入不存在的报告地址
+            task.report_url = matched_run.get("report_url")
+
+            # 持久化结构化步骤 (StepRecord) 与证据元数据索引 (EvidenceRecord)
+            if db is not None and matched_run.get("target_dir"):
+                try:
+                    from utils.evidence_index import persist_run_steps, index_run_evidences
+                    steps_data = matched_run.get("steps") or []
+                    if steps_data:
+                        persist_run_steps(db, task.id, steps_data)
+                    index_run_evidences(db, task.id, matched_run["target_dir"])
+                except Exception as e_idx:
+                    logger.debug(f"持久化步骤或证据索引异常 (非致命): {e_idx}")
+
+            logger.info(f"✅ 成功为任务 [{task.id}] 精准挂载产物: {task.run_dir} (report_url={task.report_url})")
         except Exception as e:
             logger.debug(f"回填运行产物数据异常: {e}")
 
     def _find_run_on_disk(self, app_name: str, task_start: Optional[datetime.datetime]) -> Optional[Dict[str, Any]]:
-        """当 runs_data.js 未及时收录或任务异常中断时，直接穿透扫描磁盘产物目录并现场挽救补救报告"""
+        """直接扫描磁盘产物目录，优先读取 summary.json，缺失时解析运行日志补齐 summary.json（绝不自动生成 HTML）"""
+        import json
         if not app_name:
             return None
         app_runs_dir = PROJECT_ROOT / "reports" / "runs" / app_name
@@ -402,25 +378,49 @@ class TaskManager:
         if not target_dir:
             return None
 
-        # 检查是否已有 report.html，若无则尝试通过 ReportGenerator 现场补救生成
         report_file = target_dir / "report.html"
+        summary_file = target_dir / "summary.json"
+        rel_path = str(target_dir.resolve().relative_to((PROJECT_ROOT / "reports" / "runs").resolve())).replace("\\", "/")
+        report_url = f"/reports/runs/{rel_path}/report.html" if report_file.exists() else None
+
+        kpi: Dict[str, Any] = {}
+        steps_list: List[Dict[str, Any]] = []
+
+        # 1. 优先读取结构化 summary.json
+        if summary_file.exists():
+            try:
+                sum_data = json.loads(summary_file.read_text(encoding="utf-8"))
+                kpi = {
+                    "total_steps": sum_data.get("total_steps", 0),
+                    "planner_phases": sum_data.get("planner_phases", 0),
+                    "page_coverage_rate": sum_data.get("page_coverage_rate", 0.0),
+                    "bugs_count": sum_data.get("bugs_count", 0),
+                    "apis_count": sum_data.get("apis_count", 0),
+                    "yaml_steps_count": sum_data.get("yaml_steps_count", 0),
+                }
+            except Exception:
+                kpi = {}
+
+        # 2. 若需完整步骤用于 StepRecord 或 summary.json 缺失/不完整，从日志与产物直接解析（不生成 HTML）
         try:
             from utils.report_generator import ReportGenerator
             reporter = ReportGenerator(target_dir)
-            if not report_file.exists():
-                logger.info(f"🛠️ [Rescue] 发现任务未生成 report.html，正在现场补救渲染: {target_dir.name}")
-                reporter.generate_html(disable_push=True, update_hub=True)
             data = reporter.parse_run_data()
-            rel_path = str(target_dir.resolve().relative_to((PROJECT_ROOT / "reports" / "runs").resolve())).replace("\\", "/")
-            return {
-                "app": app_name,
-                "rel_path": rel_path,
-                "report_url": f"/reports/runs/{rel_path}/report.html",
-                "kpi": data.get("kpi", {})
-            }
-        except Exception as e_rescue:
-            logger.warning(f"磁盘挽救报告产物失败: {e_rescue}")
-            return None
+            steps_list = data.get("steps", [])
+            if not kpi or (kpi.get("total_steps", 0) == 0 and len(steps_list) > 0):
+                kpi = data.get("kpi", {})
+                reporter.export_summary_json(status="completed", data=data)
+        except Exception as e_parse:
+            logger.debug(f"解析运行目录日志异常 ({target_dir.name}): {e_parse}")
+
+        return {
+            "app": app_name,
+            "rel_path": rel_path,
+            "report_url": report_url,
+            "kpi": kpi,
+            "steps": steps_list,
+            "target_dir": target_dir,
+        }
 
     def stop_task(self, task_id: str) -> bool:
         """优雅终止执行中的任务并停止性能监控守护进程"""
