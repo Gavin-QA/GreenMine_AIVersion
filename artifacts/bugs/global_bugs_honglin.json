@@ -163,23 +163,23 @@
       "安全管理统计"
     ],
     "analysis_notes": "**【问题定性】** 【后端】SSO令牌获取接口超时\n\n**【直接根因】**\n['接口 sso-data 调用 http://172.28.25.134:7411/api/v4/sso/gva-token 失败', '报错：context deadline exceeded (Client.Timeout exceeded while awaiting headers)', '业务码 7，明确为网络请求超时，非认证或参数错误']\n\n**【修复建议】** 检查目标服务 172.28.25.134:7411 的 gva-token 接口可用性与响应耗时；若为内网服务，确认防火墙/网络策略是否阻断；可临时增加超时阈值或添加重试逻辑。\n\n**【建议指派】** 梅本霞 (后端)",
-    "remark": "已合并至同源主缺陷 [BUG-20261125-007]。原说明: 这个模块需要内网访问，目前无法访问是正常的",
+    "remark": "自动化验证：无级联报告重编译校验",
     "merged_into": "BUG-20261125-007"
   },
   {
     "id": "BUG-20261125-009",
-    "run_id": "smoke_20261125_120723",
+    "run_id": "smoke_20261126_135432",
     "title": "[smoke_20261125_120723] 页面初载发现底层接口异常: 【地质保障 -> 耦合分析】",
     "severity": "Medium",
     "status": "激活",
     "date": "2026-11-25",
-    "occurrences": 1,
-    "last_seen": "2026-11-25",
+    "occurrences": 2,
+    "last_seen": "2026-11-26",
     "step": "[API-HEALTH] 模块【地质保障 -> 耦合分析】初载接口通信校验",
-    "actual": "【底层接口异常】\n接口业务报错: 接口业务报错: 获取稳定性分段失败,获取体素专题库失败: geo.voxel_libraries 中没有可用的体素库 (方法: driftStabilitySegments, 业务码: 500)",
+    "actual": "【底层接口异常】\n接口业务报错: 接口业务报错: 获取数据失败,Lance API 状态码 503 (方法: minedOutExposure, 业务码: 500)\n接口业务报错: 接口业务报错: 获取数据失败,请求 Lance API 失败: Get \"http://114.66.11.168:8080/api-lance/libraries/50/thematic/business/mined-out/stability-area-statistics?feature_type=mined_out_2d&downsample_level=8\": context deadline exceeded (Client.Timeout exceeded while awaiting headers) (方法: minedOutStabilityAreaStatistics, 业务码: 500)\n接口业务报错: 接口业务报错: 获取数据失败,请求 Lance API 失败: Get \"http://114.66.11.168:8080/api-lance/libraries/50/thematic/business/mining-stress/area-statistics?feature_type=mining_stress_2d&feature_type=mining_stress_2d&downsample_level=8\": context deadline exceeded (Client.Timeout exceeded while awaiting headers) (方法: miningStressArea, 业务码: 500)\n网络请求失败 HTTP 404: http://120.26.2.164:7402/api-lance/libraries/46/capabilities?downsample_level=8\n接口业务报错: 接口业务报错: 获取稳定性分段失败,获取体素专题库失败: geo.voxel_libraries 中没有可用的体素库 (方法: driftStabilitySegments, 业务码: 500)",
     "app": "honglin",
     "assignee": "梅本霞",
-    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261125_120723/bugs/BUG-20261125-009.png",
+    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261126_135432/bugs/BUG-20261125-009.png",
     "before_screenshot": null,
     "action_type": "API_ASSERT",
     "target_element": "地质保障 -> 耦合分析",
@@ -190,22 +190,45 @@
       "地质保障",
       "耦合分析"
     ],
-    "analysis_notes": "**【问题定性】** 【后端】体素专题库未初始化导致稳定性分段接口500错误\n\n**【直接根因】**\n['接口 driftStabilitySegments 返回业务码500', '报错明确提示：geo.voxel_libraries 中没有可用的体素库', '前端初载时依赖该库数据，但后端未预置或未触发体素库加载']\n\n**【修复建议】** 检查后端 geo.voxel_libraries 初始化逻辑，确保宏磷矿山（honglin）环境部署时已导入体素库数据；若为动态加载，需在 driftStabilitySegments 调用前校验并兜底返回空数组而非500\n\n**【建议指派】** 梅本霞 (后端)"
+    "analysis_notes": "**【问题定性】** 【后端】Lance API 服务不可达与体素库缺失导致耦合分析初载失败\n\n**【直接根因】**\n['minedOutExposure 接口返回 503（Lance 服务异常）', 'minedOutStabilityAreaStatistics 与 miningStressArea 接口超时（context deadline exceeded）', 'driftStabilitySegments 报错：geo.voxel_libraries 中无可用体素库']\n\n**【修复建议】** 1. 检查 Lance 服务（114.66.11.168:8080）是否正常运行并响应；2. 确认宏磷矿山（honglin）对应 library ID=46/50 的体素库是否已注册至 geo.voxel_libraries 表\n\n**【建议指派】** 梅本霞 (后端)",
+    "first_step": "[API-HEALTH] 模块【地质保障 -> 耦合分析】初载接口通信校验",
+    "first_ui_path": "地质保障 -> 耦合分析",
+    "first_target_element": "地质保障 -> 耦合分析",
+    "first_screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261126_135432/bugs/BUG-20261125-009.png",
+    "first_run_id": "smoke_20261126_135432",
+    "recurrence_history": [
+      {
+        "run_id": "smoke_20261126_135432",
+        "timestamp": "2026-11-26 14:03:39",
+        "step": "[API-HEALTH] 模块【地质保障 -> 耦合分析】初载接口通信校验",
+        "ui_path": "地质保障 -> 耦合分析",
+        "target_element": "地质保障 -> 耦合分析",
+        "action_type": "API_ASSERT",
+        "actual_error": "【底层接口异常】\n接口业务报错: 接口业务报错: 获取数据失败,Lance API 状态码 503 (方法: minedOutExposure, 业务码: 500)\n接口业务报错: 接口业务报错: 获取数据失败,请求 Lance API 失败: Get \"http://114.66.11.168:8080/api-lance/libraries/50/thematic/business/mined-out/stability-area-statistics?feature_type=mined_out_2d&downsample_level=8\": context deadline exceeded (Client.Timeout exceeded while awaiting headers) (方法: minedOutStabilityAreaStatistics, 业务码: 500)\n接口业务报错: 接口业务报错: 获取数据失败,请求 Lance API 失败: Get \"http://114.66.11.168:8080/api-lance/libraries/50/thematic/business/mining-stress/area-statistics?feature_type=mining_stress_2d&feature_type=mining_stress_2d&downsample_level=8\": context deadline exceeded (Client.Timeout exceeded while awaiting headers) (方法: miningStressArea, 业务码: 500)\n网络请求失败 HTTP 404: http://120.26.2.164:7402/api-lance/libraries/46/capabilities?downsample_level=8\n接口业务报错: 接口业务报错: 获取稳定性分段失败,获取体素专题库失败: geo.voxel_libraries 中没有可用的体素库 (方法: driftStabilitySegments, 业务码: 500)",
+        "global_step": 19,
+        "screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261126_135432/bugs/BUG-20261125-009.png",
+        "before_screenshot": null
+      }
+    ],
+    "affected_modules": [
+      "地质保障 -> 耦合分析"
+    ],
+    "last_recurrence_step": 19
   },
   {
     "id": "BUG-20261125-010",
-    "run_id": "smoke_20261125_120723",
+    "run_id": "smoke_20261126_135432",
     "title": "[smoke_20261125_120723] 页面初载发现底层接口异常: 【地质保障 -> 水文地质】",
     "severity": "Medium",
     "status": "激活",
     "date": "2026-11-25",
-    "occurrences": 1,
-    "last_seen": "2026-11-25",
+    "occurrences": 2,
+    "last_seen": "2026-11-26",
     "step": "[API-HEALTH] 模块【地质保障 -> 水文地质】初载接口通信校验",
     "actual": "【底层接口异常】\n接口业务报错: 接口业务报错: 获取失败,Error 1146 (42S02): Table 'nplusone.mach_slope_rainfall' doesn't exist (方法: rainfall-runoff, 业务码: 500)\n接口业务报错: 接口业务报错: 获取失败,Error 1146 (42S02): Table 'nplusone.mach_slope_rainfall' doesn't exist (方法: risk-assessment, 业务码: 500)",
     "app": "honglin",
     "assignee": "梅本霞",
-    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261125_120723/bugs/BUG-20261125-010.png",
+    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261126_135432/bugs/BUG-20261125-010.png",
     "before_screenshot": null,
     "action_type": "API_ASSERT",
     "target_element": "地质保障 -> 水文地质",
@@ -216,6 +239,81 @@
       "地质保障",
       "水文地质"
     ],
-    "analysis_notes": "**【问题定性】** 【后端】MySQL 表缺失导致接口 500 错误\n\n**【直接根因】**\n['接口 rainfall-runoff 和 risk-assessment 执行时访问不存在的表 nplusone.mach_slope_rainfall', '报错码 Error 1146 (42S02) 明确指向表未创建', '前端页面初载依赖该接口，故显示‘暂无数据’']\n\n**【修复建议】** 在 nplusone 数据库中补建 mach_slope_rainfall 表（参考同环境其他矿山表结构）；或检查部署脚本是否遗漏该表初始化。\n\n**【建议指派】** 梅本霞 (后端)"
+    "analysis_notes": "**【问题定性】** 【后端】MySQL 表缺失导致接口 500 错误\n\n**【直接根因】**\n[\"接口 rainfall-runoff 和 risk-assessment 调用时抛出 Error 1146：表 'nplusone.mach_slope_rainfall' 不存在\", '前端水文地质模块初载依赖该表数据，但数据库中缺失对应表结构']\n\n**【修复建议】** 在 nplusone 数据库中补建 mach_slope_rainfall 表（参考同环境其他矿山表结构或建表脚本）；若为历史遗留表，需确认是否应废弃并同步修改接口逻辑。\n\n**【建议指派】** 梅本霞 (后端)",
+    "first_step": "[API-HEALTH] 模块【地质保障 -> 水文地质】初载接口通信校验",
+    "first_ui_path": "地质保障 -> 水文地质",
+    "first_target_element": "地质保障 -> 水文地质",
+    "first_screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261126_135432/bugs/BUG-20261125-010.png",
+    "first_run_id": "smoke_20261126_135432",
+    "recurrence_history": [
+      {
+        "run_id": "smoke_20261126_135432",
+        "timestamp": "2026-11-26 14:05:24",
+        "step": "[API-HEALTH] 模块【地质保障 -> 水文地质】初载接口通信校验",
+        "ui_path": "地质保障 -> 水文地质",
+        "target_element": "地质保障 -> 水文地质",
+        "action_type": "API_ASSERT",
+        "actual_error": "【底层接口异常】\n接口业务报错: 接口业务报错: 获取失败,Error 1146 (42S02): Table 'nplusone.mach_slope_rainfall' doesn't exist (方法: rainfall-runoff, 业务码: 500)\n接口业务报错: 接口业务报错: 获取失败,Error 1146 (42S02): Table 'nplusone.mach_slope_rainfall' doesn't exist (方法: risk-assessment, 业务码: 500)",
+        "global_step": 22,
+        "screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261126_135432/bugs/BUG-20261125-010.png",
+        "before_screenshot": null
+      }
+    ],
+    "affected_modules": [
+      "地质保障 -> 水文地质"
+    ],
+    "last_recurrence_step": 22
+  },
+  {
+    "id": "BUG-20261126-001",
+    "run_id": "smoke_20261126_135432",
+    "title": "[smoke_20261126_135432] 页面初载发现底层接口异常: 【安全管理 -> 安全管理统计】",
+    "severity": "Medium",
+    "status": "激活",
+    "date": "2026-11-26",
+    "occurrences": 1,
+    "last_seen": "2026-11-26",
+    "step": "[API-HEALTH] 模块【安全管理 -> 安全管理统计】初载接口通信校验",
+    "actual": "【底层接口异常】\n接口业务报错: 接口业务报错: 交换网盘令牌失败: Post \"http://172.28.25.134:7411/api/v4/sso/gva-token\": context deadline exceeded (Client.Timeout exceeded while awaiting headers) (方法: sso-data, 业务码: 7)",
+    "app": "honglin",
+    "assignee": "陈贻雄",
+    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261126_135432/bugs/BUG-20261126-001.png",
+    "before_screenshot": null,
+    "action_type": "API_ASSERT",
+    "target_element": "安全管理 -> 安全管理统计",
+    "ui_path": "安全管理 -> 安全管理统计",
+    "global_step": 4,
+    "tags": [
+      "API_ASSERT",
+      "安全管理",
+      "安全管理统计"
+    ],
+    "analysis_notes": "**【问题定性】** 【后端】SSO令牌获取接口超时（网络层阻塞）\n\n**【直接根因】**\n['调用接口 sso-data 方法：POST http://172.28.25.134:7411/api/v4/sso/gva-token', '报错：context deadline exceeded (Client.Timeout exceeded while awaiting headers)', '业务码 7，明确为网络请求超时，非认证逻辑错误']\n\n**【修复建议】** 检查 172.28.25.134:7411 服务是否存活、防火墙策略及网络连通性；若为跨机通信，确认目标服务响应耗时是否超过客户端默认 timeout（通常 10s）。\n\n**【建议指派】** 梅本霞 (后端)"
+  },
+  {
+    "id": "BUG-20261126-002",
+    "run_id": "smoke_20261126_135432",
+    "title": "[smoke_20261126_135432] 页面初载发现底层接口异常: 【地质保障 -> 稳定分析】",
+    "severity": "Medium",
+    "status": "激活",
+    "date": "2026-11-26",
+    "occurrences": 1,
+    "last_seen": "2026-11-26",
+    "step": "[API-HEALTH] 模块【地质保障 -> 稳定分析】初载接口通信校验",
+    "actual": "【底层接口异常】\n网络请求失败 HTTP 404: http://120.26.2.164:7402/api-lance/libraries/46/capabilities?downsample_level=8",
+    "app": "honglin",
+    "assignee": "陈贻雄",
+    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-11/smoke_20261126_135432/bugs/BUG-20261126-002.png",
+    "before_screenshot": null,
+    "action_type": "API_ASSERT",
+    "target_element": "地质保障 -> 稳定分析",
+    "ui_path": "地质保障 -> 稳定分析",
+    "global_step": 18,
+    "tags": [
+      "API_ASSERT",
+      "地质保障",
+      "稳定分析"
+    ],
+    "analysis_notes": "**【问题定性】** 【后端】接口路径不存在：/api-lance/libraries/{id}/capabilities 路由未注册或服务未部署\n\n**【直接根因】**\n['请求URL为 http://120.26.2.164:7402/api-lance/libraries/46/capabilities?downsample_level=8，返回HTTP 404', '确认该接口在当前后端服务（非安全上下文环境）中未暴露或路由配置缺失']\n\n**【修复建议】** 检查后端服务是否部署了 /api-lance/libraries/{id}/capabilities 接口；若为新功能模块，需补全对应Controller与路由映射。\n\n**【建议指派】** 梅本霞 (后端)"
   }
 ]
