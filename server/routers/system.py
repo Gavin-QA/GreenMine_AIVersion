@@ -368,6 +368,7 @@ def trigger_system_cleanup(
     compress_webp: bool = False,
     protect_active_bugs: bool = True,
     clean_resolved_bug_shots: bool = False,
+    clean_empty_runs: bool = False,
     dry_run: bool = False,
 ):
     from utils.cleaner import clean_temp_screenshots, get_disk_usage_summary
@@ -378,6 +379,7 @@ def trigger_system_cleanup(
         compress_webp=compress_webp,
         protect_active_bugs=protect_active_bugs,
         clean_resolved_bug_shots=clean_resolved_bug_shots,
+        clean_empty_runs=clean_empty_runs,
     )
     result["storage_after"] = get_disk_usage_summary()
     return result

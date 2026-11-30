@@ -274,13 +274,34 @@ def _async_cleanup_disk_and_hub(target_dir_str: Optional[str], force_delete_unar
             if arch_root == p or p in arch_root.parents:
                 logger.warning(f"🛡️ [TaskDelete-Guard] 归档目录 ({arch_root}) 位于待删除目录 ({p}) 内部或与之重合，拒绝删除以防归档副本被连带销毁！")
                 return
-            for item in p.rglob("*"):
-                if item.is_file():
-                    ok, _ = verify_or_create_archive(item, archive_root=arch_root, run_id=p.name, source_root=p)
-                    if not ok:
-                        logger.warning(f"🛡️ [TaskDelete-Guard] 文件归档校验失败 ({item.name})，中止删除并保留目录: {p}")
-                        return
+            files = [item for item in p.rglob("*") if item.is_file()]
+            logger.info(
+                "[TaskDelete-Guard] 开始归档校验 run_dir=%s files=%d archive_dir=%s",
+                p,
+                len(files),
+                arch_root,
+            )
+            for index, item in enumerate(files, 1):
+                ok, _ = verify_or_create_archive(item, archive_root=arch_root, run_id=p.name, source_root=p)
+                if not ok:
+                    logger.warning(
+                        "🛡️ [TaskDelete-Guard] 文件归档校验失败 (%s, %d/%d)，中止删除并保留目录: %s",
+                        item.name,
+                        index,
+                        len(files),
+                        p,
+                    )
+                    return
+                if index % 50 == 0 or index == len(files):
+                    logger.info(
+                        "[TaskDelete-Guard] 归档校验进度 run_dir=%s progress=%d/%d current=%s",
+                        p.name,
+                        index,
+                        len(files),
+                        item.name,
+                    )
 
+        logger.info("[TaskDelete-Async] 开始删除运行目录 run_dir=%s force_unarchived=%s", p, force_delete_unarchived)
         shutil.rmtree(p, ignore_errors=True)
         logger.info(f"🗑️ [TaskDelete-Async] 物理磁盘产物已校验归档并安全清理: {p}")
     except Exception as e:
@@ -377,14 +398,24 @@ def delete_task_run(
     # 7. 将耗时的磁盘清理（需先过归档校验）交由后台任务异步执行
     target_dir_str = str(target_dir.resolve()) if (cleanup_disk and target_dir and target_dir.exists()) else None
     if target_dir_str:
+        from ..background_jobs import add_tracked_background_task, run_tracked_background_job
+
+        job_name = f"task_artifact_cleanup:{task_id}"
         if background_tasks:
-            background_tasks.add_task(_async_cleanup_disk_and_hub, target_dir_str, force_delete_unarchived)
+            add_tracked_background_task(
+                background_tasks,
+                job_name,
+                _async_cleanup_disk_and_hub,
+                target_dir_str,
+                force_delete_unarchived,
+            )
         else:
             import threading
             threading.Thread(
-                target=_async_cleanup_disk_and_hub,
-                args=(target_dir_str, force_delete_unarchived),
+                target=run_tracked_background_job,
+                args=(job_name, _async_cleanup_disk_and_hub, target_dir_str, force_delete_unarchived),
                 daemon=True,
+                name=f"BgTaskCleanup-{task_id[-12:]}",
             ).start()
 
     return {
@@ -719,6 +750,17 @@ def generate_single_task_report(
             if cand and cand.exists() and cand.is_dir():
                 target_dir = cand
                 break
+
+    # 任务 ID 在进程启动前生成，运行目录可能晚几秒创建，导致 task_id 与 run_id 时间戳不同。
+    # 对缺少 run_dir 关联的历史/刚完成任务，按应用和任务开始时间做受限匹配。
+    if not target_dir and task.app_name and task.start_time:
+        try:
+            matched = task_manager._find_run_on_disk(task.app_name, task.start_time)
+            candidate = matched.get("target_dir") if matched else None
+            if candidate and candidate.exists() and candidate.is_dir():
+                target_dir = candidate
+        except Exception as match_err:
+            logger.warning(f"按任务时间匹配运行目录失败 ({task_id}): {match_err}")
 
     if not target_dir:
         raise HTTPException(status_code=404, detail="该任务尚未关联物理运行目录，无法生成报告")

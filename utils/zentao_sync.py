@@ -862,20 +862,39 @@ def rebuild_run_reports(run_files: List[Path]):
     """异步或同步重新渲染受缺陷变更影响的运行报告及统一大盘"""
     if not run_files:
         return
+    import time
+
+    started = time.monotonic()
     affected_run_dirs = set(rf.parent.parent for rf in run_files if rf.parent.name == "bugs")
+    logger.info(
+        "[ReportRebuild] 开始重建缺陷关联报告 runs=%d input_files=%d",
+        len(affected_run_dirs),
+        len(run_files),
+    )
     for rd in affected_run_dirs:
+        run_started = time.monotonic()
         try:
             from utils.report_generator import ReportGenerator
             ReportGenerator(rd).generate_html(disable_push=True, update_hub=False)
-            logger.info(f"🎨 已重新渲染历史报告: {rd.name}/report.html")
+            logger.info(
+                "[ReportRebuild] 单次报告完成 run_dir=%s elapsed=%.1fs",
+                rd,
+                time.monotonic() - run_started,
+            )
         except Exception as re_err:
-            logger.warning(f"刷新 {rd.name}/report.html 失败: {re_err}")
+            logger.exception("[ReportRebuild] 单次报告失败 run_dir=%s error=%s", rd, re_err)
     try:
+        hub_started = time.monotonic()
         from utils.report_hub import ReportHub
         ReportHub().build_index_html()
-        logger.info("✨ 已重新生成统一巡检门户总大盘")
+        logger.info("[ReportRebuild] 门户索引完成 elapsed=%.1fs", time.monotonic() - hub_started)
     except Exception as hub_err:
-        logger.debug(f"刷新大盘异常: {hub_err}")
+        logger.exception("[ReportRebuild] 门户索引失败 error=%s", hub_err)
+    finally:
+        logger.info(
+            "[ReportRebuild] 后台报告重建结束 elapsed=%.1fs",
+            time.monotonic() - started,
+        )
 
 
 def update_bug_records(

@@ -31,6 +31,34 @@ _last_sync_timestamp = 0.0
 _cached_mtimes: Dict[str, float] = {}
 
 
+def _has_materialized_run_evidence(run_dir: Path) -> bool:
+    """拒绝把自动化测试留下的空目录/空 summary 当成正式运行导入。"""
+    if (run_dir / "report.html").is_file() or (run_dir / "env_info.json").is_file():
+        return True
+    if any(p.is_file() for p in run_dir.glob("*.log")):
+        return True
+
+    # 真实运行通常至少留有日志、环境快照、截图、缺陷 JSON 或生成用例之一。
+    for folder_name in ("screenshots", "bugs", "generated_cases"):
+        folder = run_dir / folder_name
+        if folder.is_dir() and any(p.is_file() for p in folder.rglob("*")):
+            return True
+
+    # 支持清理过部分附件的历史批次，但空占位 summary 不足以证明它是真实运行。
+    summary_file = run_dir / "summary.json"
+    if summary_file.is_file():
+        try:
+            summary = json.loads(summary_file.read_text(encoding="utf-8"))
+            kpi = summary.get("kpi", summary)
+            if any(int(kpi.get(key) or 0) > 0 for key in ("total_steps", "planner_phases", "bugs_count", "apis_count")):
+                return True
+            if summary.get("start_time") not in (None, "", "未知") and summary.get("end_time") not in (None, "", "未知"):
+                return True
+        except Exception:
+            return False
+    return False
+
+
 def get_filesystem_fingerprint() -> Dict[str, float]:
     """获取关键数据目录与文件的最新修改时间指纹"""
     fingerprints = {}
@@ -194,6 +222,16 @@ def sync_all_task_runs(db: Session) -> int:
             run_id = f.name
             task_id = f"task_{run_id}"
 
+            if not _has_materialized_run_evidence(f):
+                logger.warning(
+                    "[HotSync] 跳过疑似空运行目录 run_dir=%s reason=no_logs_report_env_or_run_evidence",
+                    f,
+                )
+                continue
+
+            # 先读取目录原始时间；后续补写 summary.json 会更新目录 mtime，不能拿补写时间冒充运行时间。
+            folder_mtime = datetime.datetime.fromtimestamp(f.stat().st_mtime)
+
             try:
                 rel_p = f.relative_to(RUNS_DIR).as_posix()
             except Exception:
@@ -237,7 +275,7 @@ def sync_all_task_runs(db: Session) -> int:
                 except Exception:
                     pass
             if not start_dt:
-                start_dt = datetime.datetime.fromtimestamp(f.stat().st_mtime)
+                start_dt = folder_mtime
 
             target_task_obj = existing
             if not existing:
@@ -280,6 +318,14 @@ def sync_all_task_runs(db: Session) -> int:
                 existing_by_run[run_id] = t_rec
                 target_task_obj = t_rec
                 synced_count += 1
+                logger.info(
+                    "[HotSync] 从磁盘导入运行 task_id=%s run_dir=%s trigger=%s steps=%s duration=%s",
+                    task_id,
+                    rel_p,
+                    env_trigger,
+                    t_rec.total_steps,
+                    t_rec.duration,
+                )
             else:
                 # 仅增量刷新指标，严格保留用户原本设置的有业务意义的名称
                 changed = False

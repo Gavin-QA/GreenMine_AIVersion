@@ -3779,6 +3779,7 @@ export function usePlatformStore() {
       const compressWebp = Boolean(opts.compress_webp);
       const protectActiveBugs = opts.protect_active_bugs !== undefined ? Boolean(opts.protect_active_bugs) : true;
       const cleanResolvedBugShots = Boolean(opts.clean_resolved_bug_shots);
+      const cleanEmptyRuns = Boolean(opts.clean_empty_runs);
       const dryRun = Boolean(opts.dry_run);
 
       if (!dryRun) {
@@ -3788,10 +3789,13 @@ export function usePlatformStore() {
         const bugDesc = cleanResolvedBugShots
           ? '\n同时清理「已关闭 / 误报」缺陷现场截图（永久保护「激活」与「已提单」缺陷截图）。'
           : '';
+        const emptyRunsDesc = cleanEmptyRuns
+          ? '\n同时清理严格识别的空壳时间戳运行目录及其无效磁盘同步记录（有日志、截图、缺陷或其他证据的运行不会处理）。'
+          : '';
         const protDesc = protectActiveBugs ? '（自动跳过仍含「激活」Bug 的未处理报告）' : '（注意：已关闭激活 Bug 保护）';
         const ok = await showConfirm({
           title: '执行产物安全瘦身',
-          message: `当前 runs 目录总占用：${storageSummary.value.runs_total_human || '未知'}（过程截图占比 ${storageSummary.value.screenshots_ratio || 0}%）。\n\n${actionDesc}${protDesc}${bugDesc}\n\n是否确认执行？`,
+          message: `当前 runs 目录总占用：${storageSummary.value.runs_total_human || '未知'}（过程截图占比 ${storageSummary.value.screenshots_ratio || 0}%）。\n\n${actionDesc}${protDesc}${bugDesc}${emptyRunsDesc}\n\n是否确认执行？`,
           confirmText: '立即执行',
           cancelText: '取消',
           danger: !protectActiveBugs,
@@ -3806,6 +3810,7 @@ export function usePlatformStore() {
           compress_webp: String(compressWebp),
           protect_active_bugs: String(protectActiveBugs),
           clean_resolved_bug_shots: String(cleanResolvedBugShots),
+          clean_empty_runs: String(cleanEmptyRuns),
           dry_run: String(dryRun),
         });
         const res = await fetch(`${apiBase}/api/system/cleanup?${params.toString()}`, { method: 'POST' });

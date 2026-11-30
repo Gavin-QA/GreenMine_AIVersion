@@ -170,6 +170,16 @@ async def on_shutdown():
     """关机/热重载生命周期钩子：主动关闭所有活跃 WebSocket 长连接与后台守护，杜绝 uvicorn reload 死锁"""
     logger.info("🛑 [Shutdown] 正在释放所有活跃 WebSocket 连接与后台监控守护...")
     try:
+        from .background_jobs import get_active_background_jobs
+
+        active_jobs = get_active_background_jobs()
+        if active_jobs:
+            logger.warning("[Shutdown] 生命周期钩子启动时仍有后台工作: %s", active_jobs)
+        else:
+            logger.info("[Shutdown] 生命周期钩子启动时没有活动后台工作")
+    except Exception as job_log_err:
+        logger.warning("[Shutdown] 读取后台工作状态失败: %s", job_log_err)
+    try:
         performance_monitor.stop_ambient_monitoring()
     except Exception as se:
         logger.debug(f"停止环境守护异常: {se}")

@@ -162,7 +162,7 @@
                           class="btn btn-secondary" style="padding: 4px 10px; font-size: 12px; margin-left: 6px; border-color: rgba(16, 185, 129, 0.45); color: #34d399;">
                           查看报告
                         </a>
-                        <button v-else-if="t.run_dir && t.status !== 'running'" type="button"
+                        <button v-else-if="!['running', 'pending'].includes(t.status)" type="button"
                           class="btn btn-secondary"
                           style="padding: 4px 10px; font-size: 12px; margin-left: 6px; border-color: rgba(99, 102, 241, 0.45); color: #a5b4fc;"
                           :disabled="generatingReportTaskId === t.id"

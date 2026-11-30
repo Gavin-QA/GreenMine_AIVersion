@@ -1281,7 +1281,7 @@
         <!-- 弹窗头部 -->
         <div class="modal-header" style="padding: 16px 24px; border-bottom: 1px solid #263442; display: flex; align-items: center; justify-content: space-between; background: #111821;">
           <h3 style="font-size: 16px; margin: 0; color: #fff; font-weight: 700; display: flex; align-items: center; gap: 8px;">
-            <span>{{ taskForm.preset_id ? '✏️ 微调预设任务' : '📝 新建自定义巡检任务' }}</span>
+            <span>{{ taskForm.preset_id ? '✏️ 调整巡检方案' : '📝 设置本次巡检' }}</span>
             <span v-if="taskForm.preset_id" class="badge" style="background: rgba(34, 199, 216, 0.15); color: #22c7d8; font-weight: normal; font-size: 11px;">#{{ taskForm.preset_id }}</span>
           </h3>
           <button type="button" style="background: transparent; border: none; color: #64748b; font-size: 22px; cursor: pointer; line-height: 1;" @click="taskModalVisible = false" title="关闭">&times;</button>
@@ -1306,12 +1306,12 @@
           <div class="grid-2">
             <div>
               <div class="form-group">
-                <label class="form-label">任务名称</label>
-                <input type="text" class="form-control" v-model="taskForm.name" placeholder="请输入本次巡检任务名称">
+                <label class="form-label">巡检名称（可不填）</label>
+                <input type="text" class="form-control" v-model="taskForm.name" placeholder="留空时系统会自动命名">
               </div>
 
               <div class="form-group">
-                <label class="form-label">矿山应用</label>
+                <label class="form-label">目标系统</label>
                 <select class="form-control" v-model="taskForm.app_name" @change="changeLiveApp(taskForm.app_name)">
                   <option v-for="app in options.apps" :key="app.key" :value="app.key">
                     {{ app.name }}
@@ -1320,23 +1320,35 @@
               </div>
 
               <div class="form-group">
-                <label class="form-label">运行模式</label>
-                <select class="form-control" v-model="taskForm.mode">
-                  <option v-for="m in options.modes" :key="m.key" :value="m.key">
-                    {{ m.name }} - {{ m.desc }}
-                  </option>
-                </select>
+                <label class="form-label">检查方式</label>
+                <div class="run-mode-options" aria-label="选择巡检方式">
+                  <button type="button" class="run-mode-option" :class="{ selected: taskForm.mode === 'smoke' }"
+                    :aria-pressed="taskForm.mode === 'smoke'" @click="taskForm.mode = 'smoke'">
+                    <span class="run-mode-option-title">快速检查全部页面</span>
+                    <span class="run-mode-option-desc">逐页检查白屏、报错和加载异常。</span>
+                  </button>
+                  <button type="button" class="run-mode-option" :class="{ selected: taskForm.mode === 'explore' }"
+                    :aria-pressed="taskForm.mode === 'explore'" @click="taskForm.mode = 'explore'">
+                    <span class="run-mode-option-title">深入探索</span>
+                    <span class="run-mode-option-desc">让 AI 自主浏览页面，寻找深层问题。</span>
+                  </button>
+                  <button type="button" class="run-mode-option" :class="{ selected: taskForm.mode === 'case' }"
+                    :aria-pressed="taskForm.mode === 'case'" @click="taskForm.mode = 'case'">
+                    <span class="run-mode-option-title">重跑已有用例</span>
+                    <span class="run-mode-option-desc">按固定步骤重现已保存的测试流程。</span>
+                  </button>
+                </div>
               </div>
 
               <!-- 自主探索模式 (explore) 专属配置 -->
               <div v-if="taskForm.mode === 'explore'">
                 <div class="grid-2">
                   <div class="form-group">
-                    <label class="form-label">最大步数限制 (Steps)</label>
+                    <label class="form-label">最多操作步数</label>
                     <input type="number" class="form-control" v-model.number="taskForm.max_steps" min="5" max="3000">
                   </div>
                   <div class="form-group">
-                    <label class="form-label">最长运行时间 (分钟)</label>
+                    <label class="form-label">最长运行时间（分钟）</label>
                     <input type="number" class="form-control" v-model.number="taskForm.max_times" min="1" max="1440">
                   </div>
                 </div>
@@ -1356,7 +1368,7 @@
               <!-- 全量冒烟巡检模式 (smoke) 专属配置 -->
               <div v-else-if="taskForm.mode === 'smoke'">
                 <div class="form-group">
-                  <label class="form-label">最长超时时间 (分钟)</label>
+                  <label class="form-label">最长运行时间（分钟）</label>
                   <input type="number" class="form-control" v-model.number="taskForm.max_times" min="1" max="1440">
                 </div>
                 <div class="form-group" style="display: flex; gap: 20px; align-items: center; margin-top: 10px;">
@@ -1396,7 +1408,7 @@
               <!-- 自主探索模式 (explore) 专属右栏: 宏观提示词与模版 -->
               <div v-if="taskForm.mode === 'explore'">
                 <div class="form-group">
-                  <label class="form-label">预置高质量探索提示词库 (一键套用)</label>
+                    <label class="form-label">检查重点（可选）</label>
                   <div class="select-pills" style="margin-bottom: 12px;">
                     <span class="pill-item" v-for="(tpl, idx) in options.prompt_templates" :key="idx"
                       @click="applyTemplate(tpl)">
@@ -1404,9 +1416,9 @@
                     </span>
                   </div>
 
-                  <label class="form-label">宏观探索目标提示词 (Macro Objective Prompt)</label>
+                  <label class="form-label">补充说明</label>
                   <textarea class="form-control" v-model="taskForm.macro_objective" rows="7"
-                    placeholder="输入自然语言意图，引导 AI 发起针对性探测..."></textarea>
+                    placeholder="例如：重点检查设备管理和安全管理页面的图表、列表与弹窗。"></textarea>
                 </div>
               </div>
 
@@ -1448,7 +1460,7 @@
               @click="taskForm.show_advanced = !taskForm.show_advanced">
               <span
                 style="font-size: 13px; font-weight: 600; color: #22c7d8; display: flex; align-items: center; gap: 6px;">
-                <span>⚙️ 高级运行与韧性参数配置 (CLI 选项)</span>
+                <span>⚙️ 更多设置</span>
                 <span
                   style="font-size: 11px; background: rgba(34, 199, 216, 0.15); color: #22c7d8; padding: 2px 8px; border-radius: 10px;">{{
                   taskForm.show_advanced ? '收起' : '展开' }}</span>
@@ -1491,27 +1503,28 @@
                   </label>
                 </div>
               </div>
+              <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;">
+                <button type="button" class="btn btn-secondary"
+                  style="border-color: #22c7d8; color: #22c7d8;"
+                  @click="saveCurrentFormAsPreset(false)">
+                  💾 保存为常用方案
+                </button>
+                <button v-if="taskForm.preset_id" type="button" class="btn btn-secondary"
+                  style="border-color: #ffb300; color: #ffb300;"
+                  @click="saveCurrentFormAsPreset(true)">
+                  🔄 更新此方案
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
         <!-- 弹窗底部操作栏 (确认项 3: 多通道闭环) -->
         <div style="padding: 14px 24px; border-top: 1px solid #263442; background: #111821; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
-          <div style="font-size: 12px; color: var(--text-muted);">
-            💡 提示: “立即启动”将一键拉起巡检；若需沉淀为日常标准方案，可点击“保存为新预设”。
-          </div>
+          <div style="font-size: 12px; color: var(--text-muted);">检查方案可在“更多设置”中保存。</div>
           <div style="display: flex; gap: 10px; align-items: center;">
             <button type="button" class="btn btn-secondary" @click="taskModalVisible = false" style="padding: 8px 16px;">
               取消
-            </button>
-            <button type="button" class="btn btn-secondary" style="border-color: #22c7d8; color: #22c7d8; padding: 8px 16px;"
-              @click="saveCurrentFormAsPreset(false)" title="将当前配置持久化保存为独立的新预设">
-              💾 保存为新预设
-            </button>
-            <button type="button" v-if="taskForm.preset_id" class="btn btn-secondary"
-              style="border-color: #ffb300; color: #ffb300; background: rgba(255, 179, 0, 0.1); padding: 8px 16px;"
-              @click="saveCurrentFormAsPreset(true)" title="直接回写覆盖当前载入的原预设（保持 ID 不变）">
-              🔄 覆盖当前预设
             </button>
             <button type="button" class="btn btn-primary" style="padding: 8px 22px; font-weight: 600;"
               @click="submitCreateTask" title="立即创建并启动巡检">
@@ -1694,6 +1707,43 @@ export default {
 </script>
 
 <style scoped>
+.run-mode-options {
+  display: grid;
+  gap: 8px;
+}
+
+.run-mode-option {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #263442;
+  border-radius: 7px;
+  background: rgba(13, 20, 36, 0.55);
+  color: var(--text-main);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.run-mode-option:hover,
+.run-mode-option.selected {
+  border-color: var(--accent-cyan);
+  background: rgba(34, 199, 216, 0.08);
+}
+
+.run-mode-option-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.run-mode-option-desc {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
 .zentao-preview-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(390px, 1fr);

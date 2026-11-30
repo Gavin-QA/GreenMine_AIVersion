@@ -30,7 +30,7 @@
         <div>
           <h3 class="cfg-card-title">🧹 磁盘清理与存储大盘</h3>
           <p class="cfg-card-desc">
-            仅针对 <code>reports/runs/*/screenshots/</code> 下的过程临时截图进行清理或 WebP 转码；永久保全 <code>artifacts/</code>、<code>bugs/</code> 现场与 <code>checkpoint/</code> 记忆。
+            可清理过期过程截图、已关闭缺陷截图及严格识别的空壳运行目录；空壳清理只处理没有日志、截图和缺陷证据的占位目录。
           </p>
         </div>
         <div style="display: flex; align-items: center; gap: 10px;">
@@ -86,6 +86,11 @@
           </label>
 
           <label class="ctrl-checkbox">
+            <input type="checkbox" v-model="cleanupOpts.clean_empty_runs" />
+            <span>清理空壳运行目录及对应的无效同步记录</span>
+          </label>
+
+          <label class="ctrl-checkbox">
             <input type="checkbox" v-model="cleanupOpts.compress_webp" />
             <span>原地转码为 WebP（保留画面但大幅压缩体积）</span>
           </label>
@@ -120,12 +125,23 @@
           <template v-if="lastCleanupResult.protected_count > 0">
             ，自动跳过 <b>{{ lastCleanupResult.protected_count }}</b> 个含激活 Bug 的报告
           </template>。
+          <template v-if="lastCleanupResult.empty_runs_detected > 0">
+            {{ lastCleanupResult.dry_run ? '发现' : '清理' }}空壳运行目录 <b>{{ lastCleanupResult.dry_run ? lastCleanupResult.empty_runs_detected : lastCleanupResult.empty_runs_cleaned }}</b> 个，
+            {{ lastCleanupResult.dry_run ? '关联无效记录' : '已删除无效记录' }} <b>{{ lastCleanupResult.dry_run ? lastCleanupResult.empty_task_records_detected || 0 : lastCleanupResult.empty_task_records_deleted || 0 }}</b> 条。
+          </template>
         </div>
 
         <div v-if="lastCleanupResult.protected_runs?.length" class="cleanup-protected-list">
           <div style="font-weight: 600; color: #fbbf24; margin-bottom: 4px;">🛡️ 已保护跳过的目录：</div>
           <div v-for="pr in lastCleanupResult.protected_runs" :key="pr.run_id" class="protected-item">
             ⏭️ <code>{{ pr.run_id }}</code>（关联激活 Bug: {{ (pr.bug_ids || []).join(', ') }}）
+          </div>
+        </div>
+
+        <div v-if="lastCleanupResult.empty_run_dirs?.length" class="cleanup-protected-list">
+          <div style="font-weight: 600; color: #94a3b8; margin-bottom: 4px;">🧹 {{ lastCleanupResult.dry_run ? '待清理' : '已清理' }}空壳运行目录：</div>
+          <div v-for="dir in lastCleanupResult.empty_run_dirs" :key="dir" class="protected-item">
+            <code>{{ dir }}</code>
           </div>
         </div>
 
@@ -610,6 +626,7 @@ export default {
       retain_days: 7,
       protect_active_bugs: true,
       clean_resolved_bug_shots: true,
+      clean_empty_runs: true,
       compress_webp: false,
     })
 

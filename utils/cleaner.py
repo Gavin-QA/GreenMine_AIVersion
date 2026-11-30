@@ -23,6 +23,7 @@ import io
 import shutil
 import argparse
 import time
+import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -37,6 +38,8 @@ from utils.paths import (
     TOPOLOGY_DIR,
     get_all_run_folders,
 )
+
+logger = logging.getLogger("utils.cleaner")
 
 
 def get_dir_size_and_count(path: Path):
@@ -71,6 +74,44 @@ def format_size(bytes_size: int) -> str:
             return f"{bytes_size:.2f} {unit}"
         bytes_size /= 1024.0
     return f"{bytes_size:.2f} PB"
+
+
+def _is_empty_placeholder_run(run_dir: Path) -> bool:
+    """只识别同步器生成的空壳运行目录，避免误删真实的零步失败任务。"""
+    import json
+    import re
+
+    if not re.fullmatch(r"20\d{6}_\d{6}", run_dir.name):
+        return False
+    try:
+        resolved_root = RUNS_DIR.resolve()
+        resolved_dir = run_dir.resolve()
+        if resolved_root not in resolved_dir.parents or run_dir.is_symlink():
+            return False
+        if any(p.is_symlink() for p in run_dir.rglob("*")):
+            return False
+
+        files = [p for p in run_dir.rglob("*") if p.is_file()]
+        if len(files) != 1 or files[0].name != "summary.json" or files[0].parent != run_dir:
+            return False
+
+        summary = json.loads(files[0].read_text(encoding="utf-8"))
+        kpi = summary.get("kpi", summary)
+        if summary.get("run_id") != run_dir.name:
+            return False
+        if summary.get("status") != "completed":
+            return False
+        if summary.get("report_generated") is not False or summary.get("report_url") is not None:
+            return False
+        if summary.get("start_time") not in (None, "", "未知"):
+            return False
+        if summary.get("end_time") not in (None, "", "未知"):
+            return False
+        if summary.get("duration") not in (None, "", "未知"):
+            return False
+        return not any(int(kpi.get(key) or 0) > 0 for key in ("total_steps", "planner_phases", "bugs_count", "apis_count", "yaml_steps_count"))
+    except Exception:
+        return False
 
 
 def get_disk_usage_summary() -> dict:
@@ -265,8 +306,9 @@ def clean_temp_screenshots(
     protect_active_bugs: bool = True,
     clean_resolved_bug_shots: bool = False,
     archive_dir: str = None,
+    clean_empty_runs: bool = False,
 ) -> dict:
-    """安全清理或原地 WebP 压缩过程截图（删除本地原件前必须确认存在可靠归档副本；未配置归档则保留原件）"""
+    """安全清理过程截图，并可清除严格识别的空壳运行目录与对应孤立同步记录。"""
     import re as _re
 
     if not RUNS_DIR.exists():
@@ -278,6 +320,11 @@ def clean_temp_screenshots(
             "protected_runs": [],
             "affected_runs": [],
             "skipped_no_archive": 0,
+            "empty_runs_detected": 0,
+            "empty_runs_cleaned": 0,
+            "empty_run_dirs": [],
+            "empty_task_records_detected": 0,
+            "empty_task_records_deleted": 0,
             "archive_configured": False,
             "dry_run": dry_run,
         }
@@ -302,13 +349,18 @@ def clean_temp_screenshots(
 
     cutoff_date = datetime.now() - timedelta(days=retain_days)
     run_folders = get_all_run_folders()
-    active_bug_runs = get_active_bug_run_ids() if (protect_active_bugs and not compress_webp) else {}
+    active_bug_runs = get_active_bug_run_ids() if (clean_empty_runs or (protect_active_bugs and not compress_webp)) else {}
     protected_bug_ids, cleanable_bug_ids = get_bug_status_sets() if clean_resolved_bug_shots else (set(), set())
 
     cleaned_bytes = 0
     cleaned_files = 0
     skipped_no_archive = 0
     protected_runs = []
+    empty_runs_detected = 0
+    empty_runs_cleaned = 0
+    empty_run_dirs = []
+    empty_task_records_detected = 0
+    empty_task_records_deleted = 0
 
     # 预先加载数据库中的已验证归档索引 (如果存在)
     verified_db_archives = {}
@@ -325,6 +377,13 @@ def clean_temp_screenshots(
             if db_session:
                 db_session.close()
                 db_session = None
+
+    if clean_empty_runs and db_session is None:
+        try:
+            from server.database import SessionLocal
+            db_session = SessionLocal()
+        except Exception as e:
+            print(f"⚠️ 无法连接数据库，空目录只做检测不删除关联记录: {e}")
 
     mode_desc = "WebP 原地高压缩瘦身" if compress_webp else "过期临时大图手动清理"
     print(f"\n🧹 启动{mode_desc}程序 | 保留天数: {retain_days} 天 (早于 {cutoff_date.strftime('%Y-%m-%d')} 的运行将处理)")
@@ -478,6 +537,91 @@ def clean_temp_screenshots(
                 if bid in cleanable_bug_ids and bid not in protected_bug_ids:
                     _process_shot_file(r.name, r, shot, f"bugs/{shot.name}")
 
+    # 3. 可选清理：仅删除严格匹配“时间戳目录 + 空壳 summary + 无其他文件”的验证残留。
+    #    若数据库记录存在，只删除磁盘同步生成且没有真实关联数据的空壳记录。
+    if clean_empty_runs:
+        from server.models import BugRecord, EvidenceRecord, PerformanceMetric, StepRecord, TaskQueueItem, TaskRun
+        from sqlalchemy import or_
+
+        for run_dir in run_folders:
+            if not _is_empty_placeholder_run(run_dir):
+                continue
+            if run_dir.name in active_bug_runs:
+                logger.warning("[Cleaner] 空壳目录关联激活缺陷，跳过清理 run_dir=%s", run_dir)
+                continue
+
+            try:
+                rel_dir = run_dir.resolve().relative_to(RUNS_DIR.resolve()).as_posix()
+            except ValueError:
+                continue
+
+            task_rows = []
+            if db_session is not None:
+                task_rows = db_session.query(TaskRun).filter(
+                    or_(TaskRun.run_dir == rel_dir, TaskRun.id == f"task_{run_dir.name}")
+                ).all()
+
+            task_is_disposable = True
+            for task in task_rows:
+                ev_rows = db_session.query(EvidenceRecord).filter(EvidenceRecord.task_id == task.id).all()
+                only_placeholder_index = all(
+                    ev.evidence_type == "summary"
+                    and ev.local_path.replace("\\", "/").endswith(f"/{run_dir.name}/summary.json")
+                    for ev in ev_rows
+                )
+                has_related_data = (
+                    db_session.query(BugRecord).filter(
+                        or_(BugRecord.task_id == task.id, BugRecord.run_id == run_dir.name)
+                    ).count()
+                    or db_session.query(StepRecord).filter(StepRecord.task_id == task.id).count()
+                    or db_session.query(PerformanceMetric).filter(PerformanceMetric.task_id == task.id).count()
+                    or db_session.query(TaskQueueItem).filter(TaskQueueItem.task_id == task.id).count()
+                )
+                task_is_disposable = task_is_disposable and (
+                    task.trigger_type == "disk_sync"
+                    and task.status == "completed"
+                    and task.end_time is None
+                    and task.duration in (None, "", "未知")
+                    and not any((task.total_steps, task.planner_phases, task.coverage_rate, task.bugs_count, task.apis_count, task.yaml_steps_count))
+                    and not has_related_data
+                    and only_placeholder_index
+                )
+
+            if not task_is_disposable:
+                continue
+            if db_session is None and not dry_run:
+                logger.warning("[Cleaner] 数据库不可用，保留空壳目录以免无法同步清除任务记录 run_dir=%s", rel_dir)
+                continue
+
+            empty_runs_detected += 1
+            empty_task_records_detected += len(task_rows)
+            try:
+                rel_path = rel_dir
+                empty_run_dirs.append(rel_path)
+                summary_size = (run_dir / "summary.json").stat().st_size
+                if not dry_run:
+                    if task_rows:
+                        for task in task_rows:
+                            db_session.delete(task)
+                        try:
+                            db_session.commit()
+                            empty_task_records_deleted += len(task_rows)
+                        except Exception as db_err:
+                            db_session.rollback()
+                            logger.exception(
+                                "[Cleaner] 删除空壳任务记录失败，保留运行目录 run_dir=%s error=%s",
+                                rel_path,
+                                db_err,
+                            )
+                            continue
+                    shutil.rmtree(run_dir)
+                    cleaned_bytes += summary_size
+                    empty_runs_cleaned += 1
+                else:
+                    cleaned_bytes += summary_size
+            except Exception as e_empty:
+                logger.warning("[Cleaner] 清理空壳运行目录失败 run_dir=%s error=%s", rel_path, e_empty)
+
     if compress_webp and not dry_run and compress_targets:
         def _compress_one(item):
             run_id, run_root, shot_path, display_name, orig_sz = item
@@ -509,6 +653,9 @@ def clean_temp_screenshots(
     freed_human = format_size(cleaned_bytes)
     verb = "压缩" if compress_webp else "清理"
     print(f"\n✅ 瘦身完成！{action_label} 空间: {freed_human} ({verb}了 {cleaned_files} 张临时过程大图)")
+    if clean_empty_runs:
+        empty_action = "发现" if dry_run else "清理"
+        print(f"🧹 空壳运行目录: {empty_action} {empty_runs_detected} 个，数据库空壳记录 {empty_task_records_deleted} 条。")
     if affected_runs:
         print(f"📋 本次涉及 {len(affected_runs)} 个运行目录的文件明细：")
         for ar in affected_runs:
@@ -522,8 +669,9 @@ def clean_temp_screenshots(
     if db_session is not None:
         try:
             db_session.commit()
-        except Exception:
-            pass
+        except Exception as db_err:
+            db_session.rollback()
+            logger.exception("[Cleaner] 持久化清理状态失败: %s", db_err)
         finally:
             db_session.close()
 
@@ -541,6 +689,11 @@ def clean_temp_screenshots(
         "protected_runs": protected_runs,
         "protected_count": len(protected_runs),
         "skipped_no_archive": skipped_no_archive,
+        "empty_runs_detected": empty_runs_detected,
+        "empty_runs_cleaned": empty_runs_cleaned,
+        "empty_run_dirs": empty_run_dirs,
+        "empty_task_records_detected": empty_task_records_detected,
+        "empty_task_records_deleted": empty_task_records_deleted,
         "archive_configured": bool(resolved_archive_root),
         "affected_runs": affected_runs,
         "dry_run": dry_run,
@@ -554,11 +707,12 @@ def main():
     parser.add_argument("--compress-webp", action="store_true", help="不删除文件，而是将膨胀的过程大图原地压缩为 WebP 格式（体积缩减 ~85%%）")
     parser.add_argument("--quality", type=int, default=65, help="WebP 压缩画质 (1-100，默认 65)")
     parser.add_argument("--archive-dir", type=str, default=None, help="外部可靠归档目录（删除原件前必须核验该目录下已存在完整副本）")
+    parser.add_argument("--clean-empty-runs", action="store_true", help="清理严格识别的空壳时间戳运行目录及对应空数据库记录")
     parser.add_argument("--force", action="store_true", help="强制清理，忽略激活 Bug 保护盾")
     parser.add_argument("--dry-run", action="store_true", help="演练模式，仅计算可释放空间，不执行实际删除或覆盖")
     args = parser.parse_args()
 
-    if args.info or (args.retain_days is None and not args.compress_webp):
+    if args.info or (args.retain_days is None and not args.compress_webp and not args.clean_empty_runs):
         print_disk_usage_info()
         if args.retain_days is None and not args.compress_webp:
             print("💡 提示: 可通过 'python utils/cleaner.py --retain-days 7 --archive-dir <归档目录>' 安全归档并清理 7 天前的临时过程截图。")
@@ -573,6 +727,7 @@ def main():
         quality=args.quality,
         protect_active_bugs=not args.force,
         archive_dir=args.archive_dir,
+        clean_empty_runs=args.clean_empty_runs,
     )
 
 

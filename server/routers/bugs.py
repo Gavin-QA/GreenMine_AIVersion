@@ -790,7 +790,14 @@ def sync_bug_to_zentao(
 
         # 异步后台任务：默默渲染历史报告与大盘，绝不卡死前端 Web 界面
         if background_tasks and r_files:
-            background_tasks.add_task(rebuild_run_reports, r_files)
+            from ..background_jobs import add_tracked_background_task
+
+            add_tracked_background_task(
+                background_tasks,
+                f"zentao_report_rebuild:{bug_id}",
+                rebuild_run_reports,
+                r_files,
+            )
 
         return {
             "code": 200,
