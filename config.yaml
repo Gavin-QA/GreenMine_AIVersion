@@ -180,8 +180,11 @@ explorer:
   max_planner_failures: 8    # Planner 连续规划失败安全熔断上限 (防止死锁)
   max_tokens: 1024           # 视觉规划单次输出 Token 上限
   max_retries: 3             # 大模型通信异常自动重试次数
-  step_timeout: 300           # Worker 单步操作最大超时保护(秒)，超时强杀僵死弹窗/进程并安全冷重启
+  step_timeout: 300           # Worker/主循环单步操作最大超时保护(秒)，超时强杀僵死弹窗/进程并安全冷重启
   oom_kill_enabled: false     # 看门狗是否因内存高负荷主动强杀(默认关闭，杜绝误杀，程序真死锁超时才熔断)
+  stall_timeout: 1200         # 平台侧无新日志僵死判定阈值(秒，默认 20 分钟)，超时强杀并进入受控断点续跑评估
+  hard_timeout_grace: 300     # 平台侧墙钟硬超时宽限期(秒，默认 5 分钟)，超过 max_times + 宽限期必强杀收尾
+  max_auto_resume_retries: 2  # 僵死强杀后允许 --resume-from 自动续跑的最大次数(防无限循环)
 
 performance_monitor:
   enabled: true               # CLI 运行是否伴生全栈性能监控探针 (默认 true，保障离线与平台时序大屏无缝平齐)

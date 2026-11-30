@@ -12,14 +12,16 @@ Electron Vision AI - 巡检任务生命周期进程树管理与串行队列调�
 
 import asyncio
 import datetime
+import json
 import logging
 import os
 import re
 import subprocess
 import sys
 import threading
+import uuid
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 import psutil
 
 import time
@@ -43,6 +45,8 @@ class TaskManager:
         self.log_buffers: Dict[str, List[str]] = {}
         self.current_steps: Dict[str, int] = {}
         self.websocket_subscribers: Dict[str, Set[asyncio.Queue]] = {}
+        self._task_runtime_meta: Dict[str, Dict[str, Any]] = {}
+        self._pending_resume_chain_meta: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._queue_worker_thread: Optional[threading.Thread] = None
         self._stop_queue_event = threading.Event()
@@ -178,10 +182,31 @@ class TaskManager:
             task.start_time = datetime.datetime.now()
             db.commit()
 
+            now_mono = time.monotonic()
+            now_wall = time.time()
+            max_times_val = int(getattr(task, "max_times", 0) or 0)
             with self._lock:
                 self.active_processes[task_id] = process
                 self.log_buffers[task_id] = []
                 self.current_steps[task_id] = 0
+                inherited = self._pending_resume_chain_meta.pop(task_id, None) or {}
+                root_deadline_wall = inherited.get("root_deadline_wall")
+                if not root_deadline_wall and max_times_val > 0:
+                    root_deadline_wall = now_wall + max_times_val * 60.0
+                self._task_runtime_meta[task_id] = {
+                    "started_mono": now_mono,
+                    "started_wall": now_wall,
+                    "last_activity_mono": now_mono,
+                    "max_times": max_times_val,
+                    "root_deadline_wall": root_deadline_wall,
+                    "auto_resume_depth": int(inherited.get("auto_resume_depth", 0)),
+                    "origin_max_steps": int(inherited.get("origin_max_steps") or getattr(task, "max_steps", 2000) or 2000),
+                    "origin_task_name": inherited.get("origin_task_name") or (task.name or task_id),
+                    "app_name": task.app_name,
+                    "mode": task.mode,
+                    "tour": bool(getattr(task, "tour", False)),
+                    "terminating": False,
+                }
 
             # 启动独立线程异步读取子进程日志流
             t = threading.Thread(
@@ -219,6 +244,9 @@ class TaskManager:
                     break
                 line_str = line.rstrip()
                 with self._lock:
+                    meta = self._task_runtime_meta.get(task_id)
+                    if meta is not None:
+                        meta["last_activity_mono"] = time.monotonic()
                     buf = self.log_buffers.setdefault(task_id, [])
                     buf.append(line_str)
                     if len(buf) > 3000:
@@ -256,6 +284,8 @@ class TaskManager:
 
     def _finalize_task_run(self, task_id: str, exit_code: int):
         """任务结束后的终态收尾与数据同步"""
+        finalize_started = time.monotonic()
+        logger.info("[TaskFinalize] 开始任务收尾 task_id=%s exit_code=%s", task_id, exit_code)
         db = SessionLocal()
         try:
             task: Optional[TaskRun] = db.query(TaskRun).filter(TaskRun.id == task_id).first()
@@ -293,12 +323,23 @@ class TaskManager:
 
                 # RPA 执行器生命周期联动：同步更新队列项状态
                 self._update_queue_item_on_task_finish(db, task_id, task.status, task.error_message)
+                logger.info(
+                    "[TaskFinalize] 任务收尾完成 task_id=%s status=%s run_dir=%s steps=%s elapsed=%.2fs",
+                    task_id,
+                    task.status,
+                    task.run_dir,
+                    task.total_steps,
+                    time.monotonic() - finalize_started,
+                )
+            else:
+                logger.warning("[TaskFinalize] 找不到任务数据库记录 task_id=%s", task_id)
 
         except Exception as e:
-            logger.error(f"收尾任务 [{task_id}] 数据库记录异常: {e}")
+            logger.exception("[TaskFinalize] 任务收尾异常 task_id=%s error=%s", task_id, e)
         finally:
             with self._lock:
                 self.active_processes.pop(task_id, None)
+                self._task_runtime_meta.pop(task_id, None)
             db.close()
 
     def _enrich_task_metrics_from_runs(self, task: TaskRun, db=None):
@@ -422,7 +463,13 @@ class TaskManager:
             "target_dir": target_dir,
         }
 
-    def stop_task(self, task_id: str) -> bool:
+    def stop_task(
+        self,
+        task_id: str,
+        reason: Optional[str] = None,
+        final_status: str = "stopped",
+        queue_status: str = "canceled",
+    ) -> bool:
         """优雅终止执行中的任务并停止性能监控守护进程"""
         # 1. 率先停止性能采集守护
         try:
@@ -441,17 +488,25 @@ class TaskManager:
             try:
                 task = db.query(TaskRun).filter(TaskRun.id == task_id).first()
                 if task and task.status == "running":
-                    task.status = "stopped"
+                    task.status = final_status
                     task.end_time = datetime.datetime.now()
+                    if reason:
+                        task.error_message = reason
                     db.commit()
-                self._update_queue_item_on_task_finish(db, task_id, "stopped", "用户手动终止任务 (检测到进程已退出)")
+                self._update_queue_item_on_task_finish(
+                    db,
+                    task_id,
+                    final_status if final_status != "stopped" else "stopped",
+                    reason or "用户手动终止任务 (检测到进程已退出)",
+                )
             finally:
                 db.close()
             with self._lock:
                 self.active_processes.pop(task_id, None)
+                self._task_runtime_meta.pop(task_id, None)
             return True
 
-        logger.info(f"🛑 正在优雅停止任务 [{task_id}] (PID: {proc.pid})...")
+        logger.info(f"🛑 正在优雅停止任务 [{task_id}] (PID: {proc.pid})... {f'原因: {reason}' if reason else ''}")
 
         # 2. 尝试使用 electron_launcher 广播 WM_CLOSE 原生退出信号
         try:
@@ -483,15 +538,23 @@ class TaskManager:
             try:
                 task = db.query(TaskRun).filter(TaskRun.id == task_id).first()
                 if task:
-                    task.status = "stopped"
+                    task.status = final_status
                     task.end_time = datetime.datetime.now()
+                    if reason:
+                        task.error_message = reason
                     db.commit()
-                    self._update_queue_item_on_task_finish(db, task_id, "canceled", "用户手动终止任务")
+                    self._update_queue_item_on_task_finish(
+                        db,
+                        task_id,
+                        queue_status,
+                        reason or "用户手动终止任务",
+                    )
             finally:
                 db.close()
 
             with self._lock:
                 self.active_processes.pop(task_id, None)
+                self._task_runtime_meta.pop(task_id, None)
 
             logger.info(f"✅ 任务 [{task_id}] 进程树已完全停止")
             return True
@@ -739,6 +802,300 @@ class TaskManager:
         except Exception as e:
             logger.error(f"周期计划自动推演下次任务失败: {e}")
 
+    @staticmethod
+    def _inject_stalled_trap_into_checkpoint(run_dir_path: Path, stall_minutes: float) -> Optional[str]:
+        """
+        锁 1（防重踩陷阱）：若僵死进程留下了 checkpoint/inflight_objective.json，
+        在断点续跑前将其写入 global_history.json 标记为已跳过陷阱，并清理占位文件。
+        返回被标记跳过的 sub_objective（若有）。
+        """
+        chk_dir = run_dir_path / "checkpoint"
+        inflight_file = chk_dir / "inflight_objective.json"
+        hist_file = chk_dir / "global_history.json"
+        if not inflight_file.exists():
+            return None
+
+        try:
+            payload = json.loads(inflight_file.read_text(encoding="utf-8"))
+            sub_obj = (payload.get("sub_objective") or "").strip()
+        except Exception as e:
+            logger.warning(f"读取 inflight_objective.json 失败: {e}")
+            sub_obj = ""
+
+        if sub_obj:
+            history: List[str] = []
+            if hist_file.exists():
+                try:
+                    loaded = json.loads(hist_file.read_text(encoding="utf-8"))
+                    if isinstance(loaded, list):
+                        history = loaded
+                except Exception:
+                    history = []
+            trap_entry = (
+                f"子目标: '{sub_obj}' (因进程连续 {stall_minutes:.0f} 分钟无响应被平台强杀，"
+                f"已标记为死锁陷阱跳过)"
+            )
+            history.append(trap_entry)
+            chk_dir.mkdir(parents=True, exist_ok=True)
+            hist_file.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
+            logger.warning(f"🚧 [AutoResume TrapGuard] 已将僵死子目标写入断点历史跳过清单: {sub_obj}")
+
+        try:
+            inflight_file.unlink()
+        except Exception:
+            pass
+        return sub_obj or None
+
+    def _maybe_schedule_auto_resume(
+        self,
+        db,
+        task_id: str,
+        meta: Dict[str, Any],
+        now_wall: float,
+        stall_minutes: float,
+        max_resume_retries: int,
+    ) -> Optional[str]:
+        """
+        进程因无进展僵死被平台强杀后的受控 --resume-from 断点续跑评估 (4 把防死循环安全锁)：
+        1. 陷阱跳过标记：强杀前把 inflight_objective 写入 global_history.json，防重踩同一个坑；
+        2. 次数封顶：同一任务链最多自动续跑 max_resume_retries 次 (默认 2 次)；
+        3. 剩余预算扣减 + 强制关闭 reset_memory：严格沿用原任务总截止时间与剩余步数；
+        4. 极速崩溃/无有效检查点熔断：存活不足 3 分钟或未产出任何检查点时放弃续跑。
+        """
+        prev_task: Optional[TaskRun] = db.query(TaskRun).filter(TaskRun.id == task_id).first()
+        if not prev_task:
+            return None
+
+        # 仅针对非 tour 的自主探索任务启用断点续跑
+        if prev_task.mode != "explore" or bool(getattr(prev_task, "tour", False)):
+            logger.info(f"⏭️ [AutoResume] 任务 [{task_id}] 模式为 {prev_task.mode} (tour={getattr(prev_task, 'tour', False)})，不触发断点续跑。")
+            return None
+
+        # 锁 2：续跑次数封顶
+        current_depth = int(meta.get("auto_resume_depth", 0))
+        if current_depth >= max_resume_retries:
+            logger.warning(
+                f"🛑 [AutoResume] 任务 [{task_id}] 已达最大自动续跑次数上限 ({current_depth}/{max_resume_retries})，终止续跑防止死循环。"
+            )
+            return None
+
+        # 锁 4a：极速崩溃/启动故障判定 (存活不足 3 分钟不续跑)
+        started_wall = float(meta.get("started_wall") or now_wall)
+        alive_sec = max(0.0, now_wall - started_wall)
+        if alive_sec < 180.0:
+            logger.warning(
+                f"🛑 [AutoResume] 任务 [{task_id}] 仅存活 {alive_sec:.1f}s (< 180s)，疑似启动/环境级故障，放弃自动续跑。"
+            )
+            return None
+
+        # 定位运行目录 (优先数据库已回填，其次磁盘扫描)
+        rel_run_dir = prev_task.run_dir
+        target_dir_path: Optional[Path] = None
+        if rel_run_dir:
+            cand = PROJECT_ROOT / "reports" / "runs" / rel_run_dir
+            if cand.exists():
+                target_dir_path = cand
+        if target_dir_path is None:
+            matched = self._find_run_on_disk((prev_task.app_name or "").lower(), prev_task.start_time)
+            if matched and matched.get("target_dir"):
+                target_dir_path = Path(matched["target_dir"])
+                rel_run_dir = matched.get("rel_path")
+
+        # 锁 4b：必须存在有效断点文件 (global_history.json 或 inflight_objective.json)
+        if not target_dir_path or not rel_run_dir:
+            logger.warning(f"🛑 [AutoResume] 任务 [{task_id}] 未找到有效运行目录，放弃自动续跑。")
+            return None
+
+        chk_dir = target_dir_path / "checkpoint"
+        has_checkpoint = (chk_dir / "global_history.json").exists() or (chk_dir / "inflight_objective.json").exists()
+        if not has_checkpoint:
+            logger.warning(f"🛑 [AutoResume] 任务 [{task_id}] 运行目录缺少有效 checkpoint 文件，放弃自动续跑。")
+            return None
+
+        # 锁 1：把正在执行的卡死目标标记为陷阱跳过写入 global_history.json
+        self._inject_stalled_trap_into_checkpoint(target_dir_path, stall_minutes=stall_minutes)
+
+        # 锁 3：扣减剩余墙钟时间与剩余步数预算
+        root_deadline_wall = meta.get("root_deadline_wall")
+        if root_deadline_wall:
+            remaining_mins = int((float(root_deadline_wall) - now_wall) // 60)
+        else:
+            prev_max_times = int(prev_task.max_times or 60)
+            elapsed_mins = int(alive_sec // 60)
+            remaining_mins = prev_max_times - elapsed_mins
+            root_deadline_wall = now_wall + max(0, remaining_mins) * 60.0
+
+        if remaining_mins < 10:
+            logger.warning(
+                f"🛑 [AutoResume] 任务 [{task_id}] 剩余可用时间仅 {remaining_mins} 分钟 (< 10 分钟)，不再触发续跑。"
+            )
+            return None
+
+        with self._lock:
+            mem_steps = int(self.current_steps.get(task_id, 0))
+        done_steps = max(int(prev_task.total_steps or 0), mem_steps)
+        prev_max_steps = int(prev_task.max_steps or 2000)
+        remaining_steps = prev_max_steps - done_steps
+        if remaining_steps < 10:
+            logger.warning(
+                f"🛑 [AutoResume] 任务 [{task_id}] 剩余步数预算仅 {remaining_steps} 步 (< 10 步)，不再触发续跑。"
+            )
+            return None
+
+        next_depth = current_depth + 1
+        now_dt = datetime.datetime.now()
+        origin_name = meta.get("origin_task_name") or (prev_task.name or task_id)
+        new_task_id = f"task_{now_dt.strftime('%Y%m%d_%H%M%S')}_r{next_depth}_{uuid.uuid4().hex[:4]}"
+
+        new_task = TaskRun(
+            id=new_task_id,
+            name=f"{origin_name} [断点续跑#{next_depth}]",
+            app_name=prev_task.app_name,
+            mode=prev_task.mode,
+            status="pending",
+            macro_objective=prev_task.macro_objective,
+            max_steps=remaining_steps,
+            max_times=remaining_mins,
+            reset_memory=False,  # 强制关闭 reset_memory，确保 --resume-from 记忆完整生效
+            ignore_errors=prev_task.ignore_errors,
+            case_path=prev_task.case_path,
+            tour=False,
+            resume_from=rel_run_dir,
+            reexplore=prev_task.reexplore,
+            start_delay=prev_task.start_delay,
+            wait_ready=prev_task.wait_ready,
+            wait_timeout=prev_task.wait_timeout,
+            ignore_env_check=prev_task.ignore_env_check,
+            explore_context=prev_task.explore_context,
+            trigger_type="auto_resume",
+            start_time=now_dt,
+        )
+        db.add(new_task)
+        db.flush()
+
+        queue_id = f"queue_resume_{now_dt.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+        queue_item = TaskQueueItem(
+            id=queue_id,
+            task_id=new_task_id,
+            priority=0,  # 最高优先级立即接棒
+            status="pending",
+            scheduled_at=now_dt,
+            cron_mode="once",
+            is_active=1,
+            created_at=now_dt,
+        )
+        db.add(queue_item)
+        db.commit()
+
+        with self._lock:
+            self._pending_resume_chain_meta[new_task_id] = {
+                "auto_resume_depth": next_depth,
+                "root_deadline_wall": root_deadline_wall,
+                "origin_max_steps": int(meta.get("origin_max_steps") or prev_max_steps),
+                "origin_task_name": origin_name,
+            }
+
+        logger.warning(
+            f"🔄 [AutoResume] 已为僵死任务 [{task_id}] 排入受控断点续跑任务 [{new_task_id}] "
+            f"(第 {next_depth}/{max_resume_retries} 次续跑 | resume_from={rel_run_dir} | "
+            f"剩余预算: {remaining_mins} 分钟 / {remaining_steps} 步)"
+        )
+        return new_task_id
+
+    def _check_active_tasks_health(
+        self,
+        db,
+        now_mono: Optional[float] = None,
+        now_wall: Optional[float] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        平台侧活跃任务健康巡检守护：
+        1. 墙钟硬超时强杀：超过 max_times + hard_timeout_grace（默认 5 分钟）必强杀收尾，绝不续跑；
+        2. 无进展僵死熔断：超过 stall_timeout（默认 20 分钟）无新日志输出，强杀并按 4 把安全锁评估受控续跑。
+        """
+        from config.settings import settings
+
+        now_mono = time.monotonic() if now_mono is None else now_mono
+        now_wall = time.time() if now_wall is None else now_wall
+
+        stall_timeout_sec = float(getattr(settings, "stall_timeout", 1200.0) or 1200.0)
+        hard_grace_sec = float(getattr(settings, "hard_timeout_grace", 300.0) or 300.0)
+        max_resume_retries = int(getattr(settings, "max_auto_resume_retries", 2) or 2)
+
+        actions_taken: List[Dict[str, Any]] = []
+        to_handle: List[tuple] = []
+
+        with self._lock:
+            for tid, proc in list(self.active_processes.items()):
+                if proc.poll() is not None:
+                    continue
+                meta = self._task_runtime_meta.get(tid)
+                if not meta or meta.get("terminating"):
+                    continue
+
+                max_times = int(meta.get("max_times") or 0)
+                root_deadline_wall = meta.get("root_deadline_wall")
+                started_mono = float(meta.get("started_mono") or now_mono)
+                last_activity_mono = float(meta.get("last_activity_mono") or started_mono)
+
+                elapsed_sec = max(0.0, now_mono - started_mono)
+                idle_sec = max(0.0, now_mono - last_activity_mono)
+
+                hard_expired = False
+                if max_times > 0:
+                    if root_deadline_wall and now_wall >= float(root_deadline_wall) + hard_grace_sec:
+                        hard_expired = True
+                    elif elapsed_sec >= max_times * 60.0 + hard_grace_sec:
+                        hard_expired = True
+
+                if hard_expired:
+                    meta["terminating"] = True
+                    to_handle.append(("hard_timeout", tid, dict(meta), elapsed_sec, idle_sec))
+                elif stall_timeout_sec > 0 and idle_sec >= stall_timeout_sec:
+                    meta["terminating"] = True
+                    to_handle.append(("stalled", tid, dict(meta), elapsed_sec, idle_sec))
+
+        for kind, tid, meta_snap, elapsed_sec, idle_sec in to_handle:
+            app_name = meta_snap.get("app_name")
+            if kind == "hard_timeout":
+                max_t = int(meta_snap.get("max_times") or 0)
+                reason = (
+                    f"触发平台墙钟硬超时保护：任务运行已达 {elapsed_sec / 60.0:.1f} 分钟 "
+                    f"(上限 {max_t} 分钟 + 宽限 {hard_grace_sec / 60.0:.0f} 分钟)，已自动强杀并收尾"
+                )
+                logger.critical(f"⏰ [HardTimeoutGuard] {reason} (task_id={tid})")
+                self.stop_task(tid, reason=reason, final_status="failed", queue_status="failed")
+                if app_name:
+                    try:
+                        self._clean_host_processes_for_app(app_name)
+                    except Exception:
+                        pass
+                actions_taken.append({"action": "hard_timeout", "task_id": tid, "resumed_task_id": None})
+            elif kind == "stalled":
+                stall_mins = idle_sec / 60.0
+                reason = (
+                    f"触发平台无进展僵死熔断：任务连续 {stall_mins:.1f} 分钟无任何日志输出 "
+                    f"(阈值 {stall_timeout_sec / 60.0:.0f} 分钟)，判定底层死锁已自动强杀"
+                )
+                logger.critical(f"🧊 [StallGuard] {reason} (task_id={tid})")
+                self.stop_task(tid, reason=reason, final_status="failed", queue_status="failed")
+                if app_name:
+                    try:
+                        self._clean_host_processes_for_app(app_name)
+                    except Exception:
+                        pass
+                resumed_id = self._maybe_schedule_auto_resume(
+                    db=db,
+                    task_id=tid,
+                    meta=meta_snap,
+                    now_wall=now_wall,
+                    stall_minutes=stall_mins,
+                    max_resume_retries=max_resume_retries,
+                )
+                actions_taken.append({"action": "stalled", "task_id": tid, "resumed_task_id": resumed_id})
+
+        return actions_taken
+
     def _queue_worker_loop(self):
         """执行器调度主循环：检查常驻调度计划与排队就绪任务，串行调度执行"""
         while not self._stop_queue_event.is_set():
@@ -843,6 +1200,12 @@ class TaskManager:
                             except Exception as recover_err:
                                 logger.warning(f"调度计划 [{plan.id}] 异常恢复失败: {recover_err}")
                                 db.rollback()
+
+                    # 1.5 平台侧活跃任务健康巡检 (墙钟硬超时强杀 + 无进展僵死熔断与受控断点续跑)
+                    try:
+                        self._check_active_tasks_health(db)
+                    except Exception as health_err:
+                        logger.error(f"活跃任务健康巡检异常: {health_err}")
 
                     # 2. 检查当前是否有任务正在执行中 (保证单机独占执行)
                     with self._lock:

@@ -134,6 +134,9 @@ class Settings:
         self.llm_max_retries: int = int(os.getenv("LLM_MAX_RETRIES") or explorer_cfg.get("max_retries", 3))
         self.step_timeout: float = float(os.getenv("STEP_TIMEOUT") or explorer_cfg.get("step_timeout", 90.0))
         self.oom_kill_enabled: bool = os.getenv("OOM_KILL_ENABLED", "false").lower() == "true" if os.getenv("OOM_KILL_ENABLED") else bool(explorer_cfg.get("oom_kill_enabled", False))
+        self.stall_timeout: float = float(os.getenv("TASK_STALL_TIMEOUT") or explorer_cfg.get("stall_timeout", 1200.0))
+        self.hard_timeout_grace: float = float(os.getenv("TASK_HARD_TIMEOUT_GRACE") or explorer_cfg.get("hard_timeout_grace", 300.0))
+        self.max_auto_resume_retries: int = int(os.getenv("MAX_AUTO_RESUME_RETRIES") or explorer_cfg.get("max_auto_resume_retries", 2))
 
         # 7.1 全景性能监控与 CLI 探针配置
         perf_cfg = self._yaml_config.get("performance_monitor", {})

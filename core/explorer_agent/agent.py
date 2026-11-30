@@ -35,6 +35,7 @@ from .page_map_builder import PageMapBuilder
 from .trajectory_exporter import TrajectoryExporter
 from .planner import ExplorerPlanner
 from .worker import ExplorerWorker
+from .watchdog import StepWatchdog
 
 logger = logging.getLogger("explorer_agent")
 
@@ -128,6 +129,9 @@ class ExplorerAgent:
         # 核心主循环：统帅规划 (Planner) -> 单兵执行 (Worker)
         # =====================================================================
         is_fused = False
+        timeout_sec = getattr(settings, "step_timeout", 90.0)
+        main_watchdog = StepWatchdog(timeout_sec=timeout_sec, driver=self.driver)
+        main_watchdog.start()
         try:
             while steps_taken < max_steps:
                 elapsed_mins = (time.time() - start_time) / 60.0
@@ -135,22 +139,43 @@ class ExplorerAgent:
                     logger.info(f"\n⏳ 达到最大探索时间限制 ({max_time_mins} 分钟)，停止探索。")
                     break
 
-                # 1. 统帅规划阶段 (Planner Phase)
+                # 1. 统帅规划阶段 (Planner Phase) — 纳入全生命周期看门狗守护
                 planner_steps += 1
-                plan_res = self.planner.plan_next_task(
-                    macro_objective=objective,
-                    global_history=global_history,
-                    context=context,
-                    page_tree=self.page_tree,
-                    reexplore_module=reexplore_module,
-                    container_stack=self.container_stack,
-                    is_panel_hidden=self.is_panel_hidden,
-                    mailing_dialog_open=self.mailing_dialog_open,
-                    steps_taken=steps_taken,
-                    max_steps=max_steps,
-                    current_path=self.current_path,
-                    planner_step=planner_steps
-                )
+                main_watchdog.begin_step(f"Planner Phase {planner_steps}: 规划截图与态势分析")
+                try:
+                    plan_res = self.planner.plan_next_task(
+                        macro_objective=objective,
+                        global_history=global_history,
+                        context=context,
+                        page_tree=self.page_tree,
+                        reexplore_module=reexplore_module,
+                        container_stack=self.container_stack,
+                        is_panel_hidden=self.is_panel_hidden,
+                        mailing_dialog_open=self.mailing_dialog_open,
+                        steps_taken=steps_taken,
+                        max_steps=max_steps,
+                        current_path=self.current_path,
+                        planner_step=planner_steps
+                    )
+                finally:
+                    planner_deadlocked = main_watchdog.is_triggered()
+                    main_watchdog.end_step()
+
+                if planner_deadlocked:
+                    logger.critical(
+                        f"🚨 [Planner Deadlock] Planner Phase {planner_steps} 触发全程看门狗死锁脱困！"
+                        f"正在冷重启应用底座以恢复干净现场..."
+                    )
+                    try:
+                        self.driver.restart_app()
+                        self.container_stack.clear()
+                        self.is_panel_hidden = False
+                        self.mailing_dialog_open = False
+                        self.planner.consecutive_failures = 0
+                        time.sleep(3)
+                    except Exception as e_pr:
+                        logger.error(f"❌ Planner 死锁冷重启失败: {e_pr}")
+                    continue
 
                 # 熔断或致命异常退出
                 if plan_res is None:
@@ -169,6 +194,9 @@ class ExplorerAgent:
                 sub_objective = plan_res["sub_objective"]
                 budget = plan_res["budget"]
 
+                # 下发子目标前立即持久化 inflight 占位，若后续发生进程级僵死被平台强杀，续跑时可精准跳过陷阱
+                self._save_inflight_objective(sub_objective, planner_steps, steps_taken)
+
                 # 2. 单兵战术执行阶段 (Worker Phase)
                 worker_res = self.worker.run_sub_task(
                     sub_objective=sub_objective,
@@ -184,7 +212,8 @@ class ExplorerAgent:
                     start_step=steps_taken,
                     max_steps=max_steps,
                     current_path=self.current_path,
-                    active_tab=self.active_tab
+                    active_tab=self.active_tab,
+                    watchdog=main_watchdog
                 )
 
                 # 3. 汇总与状态机同步
@@ -208,6 +237,7 @@ class ExplorerAgent:
                     )
                     global_history.append(f"子目标: '{sub_objective}' (因'{deadlock_reason}'触发安全冷重启，已跳过此陷阱)")
                     self._save_checkpoint(global_history)
+                    self._clear_inflight_objective()
                     stuck_task_count = 0
                     last_sub_objective = None
                     continue
@@ -228,6 +258,7 @@ class ExplorerAgent:
                         self.is_panel_hidden = False
                         self.mailing_dialog_open = False
                         stuck_task_count = 0
+                        self._clear_inflight_objective()
                         time.sleep(3)
                         continue
                     except Exception as e_restart:
@@ -236,41 +267,66 @@ class ExplorerAgent:
                 # 记录历史记忆
                 global_history.append(f"执行子目标: '{sub_objective}' (完成)")
 
-                # 定期保存检查点
+                # 定期保存检查点并清除进行中占位符
                 self._save_checkpoint(global_history)
+                self._clear_inflight_objective()
 
-                # 每 4 轮战略规划周期执行一次静默显存/内存泄漏哨兵巡检
+                # 每 4 轮战略规划周期执行一次静默显存/内存泄漏哨兵巡检 (全程受看门狗与 CDP 健康状态双保护)
                 if not memory_leak_reported and planner_steps % 4 == 0 and hasattr(self.driver, "check_memory_leak"):
-                    try:
-                        passed_mem, summary_mem, _ = self.driver.check_memory_leak(
-                            label=f"planner_round_{planner_steps}",
-                            trigger_gc=True
+                    if hasattr(self.driver, "is_cdp_unhealthy") and self.driver.is_cdp_unhealthy():
+                        logger.warning(
+                            f"🛡️ [MemoryProbe] 第 {planner_steps} 轮巡检检测到页面 CDP 刚经历超时阻塞，自动跳过本次内存探测防止挂死。"
                         )
-                        if not passed_mem:
-                            memory_leak_reported = True
-                            leak_img = self.explore_dir / f"memory_leak_round_{planner_steps}.png"
-                            try:
-                                self.driver.capture_screenshot(str(leak_img))
-                            except Exception:
-                                leak_img = None
-                            curr_scope = " -> ".join(self.last_l2_route) if self.last_l2_route else "全局多页面长航巡检"
-                            self.bug_reporter.report_bug(
-                                run_id=self.run_id,
-                                title=f"[{self.run_id}] 长航探索捕获前端内存/显存资源泄漏 ({curr_scope})",
-                                step_prompt=f"[MEMORY_LEAK_CHECK] 第 {planner_steps} 轮战略巡检内存水位核验",
-                                actual_result=summary_mem,
-                                crash_image_path=str(leak_img) if leak_img and Path(leak_img).exists() else None,
-                                action_type="MEMORY_LEAK_CHECK",
-                                target_element=curr_scope,
-                                global_step=steps_taken,
-                                severity="High",
-                                ui_path=curr_scope
+                    else:
+                        main_watchdog.begin_step(f"MemoryProbe Round {planner_steps}: 周期内存巡检")
+                        mem_deadlocked = False
+                        try:
+                            passed_mem, summary_mem, _ = self.driver.check_memory_leak(
+                                label=f"planner_round_{planner_steps}",
+                                trigger_gc=True
                             )
-                    except Exception as e_mem_chk:
-                        logger.debug(f"[MemoryProbe] 周期内存巡检异常忽略: {e_mem_chk}")
+                            if not passed_mem:
+                                memory_leak_reported = True
+                                leak_img = self.explore_dir / f"memory_leak_round_{planner_steps}.png"
+                                try:
+                                    self.driver.capture_screenshot(str(leak_img))
+                                except Exception:
+                                    leak_img = None
+                                curr_scope = " -> ".join(self.last_l2_route) if self.last_l2_route else "全局多页面长航巡检"
+                                self.bug_reporter.report_bug(
+                                    run_id=self.run_id,
+                                    title=f"[{self.run_id}] 长航探索捕获前端内存/显存资源泄漏 ({curr_scope})",
+                                    step_prompt=f"[MEMORY_LEAK_CHECK] 第 {planner_steps} 轮战略巡检内存水位核验",
+                                    actual_result=summary_mem,
+                                    crash_image_path=str(leak_img) if leak_img and Path(leak_img).exists() else None,
+                                    action_type="MEMORY_LEAK_CHECK",
+                                    target_element=curr_scope,
+                                    global_step=steps_taken,
+                                    severity="High",
+                                    ui_path=curr_scope
+                                )
+                        except Exception as e_mem_chk:
+                            logger.debug(f"[MemoryProbe] 周期内存巡检异常忽略: {e_mem_chk}")
+                        finally:
+                            mem_deadlocked = main_watchdog.is_triggered()
+                            main_watchdog.end_step()
+
+                        if mem_deadlocked:
+                            logger.critical(
+                                f"🚨 [MemoryProbe Deadlock] 第 {planner_steps} 轮周期内存巡检触发看门狗超时脱困，正在冷重启恢复应用..."
+                            )
+                            try:
+                                self.driver.restart_app()
+                                self.container_stack.clear()
+                                self.is_panel_hidden = False
+                                self.mailing_dialog_open = False
+                            except Exception as e_mr:
+                                logger.error(f"❌ 内存巡检死锁后冷重启失败: {e_mr}")
         except Exception as e_main_loop:
             logger.error(f"❌ 探索主循环发生未捕获异常: {e_main_loop}")
             is_fused = True
+        finally:
+            main_watchdog.stop()
 
         # =====================================================================
         # 收尾：用例固化、产物归档与可视化报告生成 (带熔断与隔离保护)
@@ -334,6 +390,30 @@ class ExplorerAgent:
                 json.dump(global_history, f, ensure_ascii=False, indent=2)
         except Exception as e:
             logger.warning(f"保存检查点失败: {e}")
+
+    def _save_inflight_objective(self, sub_objective: str, planner_step: int, steps_taken: int):
+        """在 Worker 开跑前落盘当前正在执行的子目标占位符，供极端僵死强杀后断点续跑精准跳过陷阱"""
+        try:
+            inflight_file = Path(self.checkpoint_dir) / "inflight_objective.json"
+            payload = {
+                "sub_objective": sub_objective,
+                "planner_step": planner_step,
+                "steps_taken": steps_taken,
+                "updated_at": datetime.datetime.now().isoformat(timespec="seconds"),
+            }
+            with open(inflight_file, "w", encoding="utf-8") as f:
+                json.dump(payload, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            logger.debug(f"写入 inflight_objective.json 失败 (忽略): {e}")
+
+    def _clear_inflight_objective(self):
+        """子目标完成或跳过后清理进行中占位符"""
+        try:
+            inflight_file = Path(self.checkpoint_dir) / "inflight_objective.json"
+            if inflight_file.exists():
+                inflight_file.unlink()
+        except Exception as e:
+            logger.debug(f"清理 inflight_objective.json 失败 (忽略): {e}")
 
     def _finish_exploration(
         self,

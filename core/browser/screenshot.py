@@ -23,7 +23,7 @@ class ScreenshotMixin:
         if not self.page or self.page.is_closed():
             raise RuntimeError("页面尚未初始化或已关闭，无法截图！")
 
-        if dim_background:
+        if dim_background and not (hasattr(self, "is_cdp_unhealthy") and self.is_cdp_unhealthy()):
             dim_script = """
             () => {
                 const masks = Array.from(document.querySelectorAll('*')).filter(el => {
@@ -80,7 +80,13 @@ class ScreenshotMixin:
                 else:
                     raise
             except Exception:
+                err_low = str(e).lower()
+                if ("timeout" in err_low or "timed out" in err_low) and hasattr(self, "mark_cdp_timeout"):
+                    self.mark_cdp_timeout(f"Page.screenshot 超时: {e}")
                 raise e
+
+        if hasattr(self, "clear_cdp_timeout"):
+            self.clear_cdp_timeout()
 
         if dim_background:
             restore_script = """

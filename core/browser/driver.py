@@ -87,6 +87,9 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         self._perf_lock = threading.Lock()
         self._last_renderer_metrics: Dict[str, Any] = {}
         self._cdp_disconnected: bool = False
+        self._cdp_unhealthy: bool = False
+        self._last_cdp_timeout_ts: float = 0.0
+        self._cdp_unhealthy_reason: str = ""
         
         # 记录最后一次鼠标交互坐标，用于在截图中硬核绘制真实光标
         self.last_mouse_pos = None
@@ -286,6 +289,53 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
             page._download_interception_enabled = True
         except Exception as e:
             logger.debug(f"[Silent Download] 挂载 Playwright 下载监听异常: {e}")
+
+        # 屏蔽前端页面直接触发阻塞式原生打印对话框 (window.print)
+        try:
+            print_guard_js = """
+            () => {
+                if (!window.__visionPrintGuardInstalled) {
+                    window.__visionPrintGuardInstalled = true;
+                    window.print = () => {
+                        console.warn('[VisionGuard] 拦截到 window.print() 原生打印调用，已静默屏蔽防止阻塞渲染线程');
+                    };
+                }
+            }
+            """
+            try:
+                page.add_init_script(f"({print_guard_js})();")
+            except Exception:
+                pass
+            if not self.is_cdp_unhealthy():
+                page.evaluate(print_guard_js)
+        except Exception as e:
+            logger.debug(f"[Print Guard] 注入打印弹窗屏蔽脚本异常 (忽略): {e}")
+
+    def mark_cdp_timeout(self, reason: str = "") -> None:
+        """标记当前 CDP/渲染通道已发生超时阻塞，后续无超时同步调用应主动跳过降级"""
+        self._cdp_unhealthy = True
+        self._last_cdp_timeout_ts = time.time()
+        self._cdp_unhealthy_reason = reason or "CDP/渲染调用超时"
+        logger.warning(f"🛡️ [CDP Health] 标记页面渲染通道处于阻塞/不健康状态: {self._cdp_unhealthy_reason}")
+
+    def clear_cdp_timeout(self) -> None:
+        """恢复 CDP/渲染通道健康状态标记"""
+        if getattr(self, "_cdp_unhealthy", False):
+            logger.info("✅ [CDP Health] 页面渲染通道已恢复健康响应。")
+        self._cdp_unhealthy = False
+        self._last_cdp_timeout_ts = 0.0
+        self._cdp_unhealthy_reason = ""
+
+    def is_cdp_unhealthy(self, ttl_sec: float = 120.0) -> bool:
+        """判断当前页面渲染/CDP 通道是否处于刚超时后的不健康窗口期"""
+        if getattr(self, "_cdp_disconnected", False):
+            return True
+        if not getattr(self, "_cdp_unhealthy", False):
+            return False
+        ts = getattr(self, "_last_cdp_timeout_ts", 0.0) or 0.0
+        if ttl_sec > 0 and ts > 0 and (time.time() - ts) > ttl_sec:
+            return False
+        return True
 
 
     def get_viewport_info(self) -> Dict[str, Any]:
@@ -887,6 +937,8 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         time.sleep(3.0)  # 物理等待 3s 确保 Windows 回收 9222 端口与 GPU 显存，防止端口互斥
 
         logger.info("🚀 [Launcher Restart] 正在重新启动 Electron 客户端与推流底座...")
+        self._cdp_disconnected = False
+        self.clear_cdp_timeout()
         page = self.start()
         if delay_after > 0:
             time.sleep(delay_after)
@@ -998,34 +1050,49 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         # 很多大屏端(UE5)若被暴力结束进程，显卡驱动来不及清理内存就会报 BSOD
         # 故通过物理点击关闭按钮和系统快捷键通知其正常进入 shutdown 流程
         if self.page and not self.page.is_closed():
-            try:
-                logger.info("尝试模拟手动点击右上角并发送 Alt+F4，以优雅关闭应用...")
-                # RPA 方案 2：在发点击与按键前，强行将 Electron 窗口置顶并夺回前台焦点，防微信/弹窗抢焦
-                if self.launcher and hasattr(self.launcher, "bring_to_foreground"):
-                    try:
-                        self.launcher.bring_to_foreground()
-                    except Exception as e:
-                        logger.debug(f"尝试前台激活 Electron 窗口: {e}")
-
-                viewport = self.get_viewport_info()
-                width = viewport.get("width", self.default_width)
-                
-                # 1. 点击大部分应用默认的关闭按钮区域 (右上方)
-                close_x = int(width - 20)
-                close_y = 20
-                self.click(close_x, close_y, delay_after=1.0)
-                
-                # 2. 兜底策略：触发 Windows 标准退出指令
-                self.page.keyboard.press("Alt+F4")
+            if self.is_cdp_unhealthy():
+                logger.warning("🛡️ [Driver Close] 检测到页面处于 CDP 阻塞/不健康状态，跳过页面级 evaluate/click，直接尝试原生对话框清理与硬件 Alt+F4 关闭...")
+                try:
+                    ElectronLauncher.dismiss_native_dialogs()
+                except Exception:
+                    pass
                 try:
                     import pyautogui
+                    pyautogui.press('esc')
+                    time.sleep(0.2)
                     pyautogui.hotkey('alt', 'f4')
-                    logger.info("已通过 PyAutoGUI 触发硬件级 Alt+F4 关闭信号。")
-                except ImportError:
+                    time.sleep(1.0)
+                except Exception:
                     pass
-                time.sleep(2.0)
-            except Exception as e:
-                logger.warning(f"尝试优雅关闭窗口失败: {e}")
+            else:
+                try:
+                    logger.info("尝试模拟手动点击右上角并发送 Alt+F4，以优雅关闭应用...")
+                    # RPA 方案 2：在发点击与按键前，强行将 Electron 窗口置顶并夺回前台焦点，防微信/弹窗抢焦
+                    if self.launcher and hasattr(self.launcher, "bring_to_foreground"):
+                        try:
+                            self.launcher.bring_to_foreground()
+                        except Exception as e:
+                            logger.debug(f"尝试前台激活 Electron 窗口: {e}")
+
+                    viewport = self.get_viewport_info()
+                    width = viewport.get("width", self.default_width)
+                    
+                    # 1. 点击大部分应用默认的关闭按钮区域 (右上方)
+                    close_x = int(width - 20)
+                    close_y = 20
+                    self.click(close_x, close_y, delay_after=1.0)
+                    
+                    # 2. 兜底策略：触发 Windows 标准退出指令
+                    self.page.keyboard.press("Alt+F4")
+                    try:
+                        import pyautogui
+                        pyautogui.hotkey('alt', 'f4')
+                        logger.info("已通过 PyAutoGUI 触发硬件级 Alt+F4 关闭信号。")
+                    except ImportError:
+                        pass
+                    time.sleep(2.0)
+                except Exception as e:
+                    logger.warning(f"尝试优雅关闭窗口失败: {e}")
 
         if self.launcher:
             try:
@@ -1042,7 +1109,7 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
     # =========================================================================
     def collect_garbage_cdp(self) -> bool:
         """通过底层 CDP 协议强制触发 V8 引擎 Full GC，剥离瞬态未回收垃圾，确保内存泄漏判定零误报"""
-        if getattr(self, "_cdp_disconnected", False) or not self.page or self.page.is_closed():
+        if getattr(self, "_cdp_disconnected", False) or self.is_cdp_unhealthy() or not self.page or self.page.is_closed():
             return False
         cdp = None
         try:
@@ -1078,8 +1145,8 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
 
         cached = getattr(self, "_last_renderer_metrics", {}) or {}
 
-        # 若 CDP 已断开或页面失联，直接快速降级返回系统指标和最近缓存指标，决不在死套接字上挂起
-        if getattr(self, "_cdp_disconnected", False) or not self.page or self.page.is_closed():
+        # 若 CDP 已断开、刚发生超时阻塞或页面失联，直接快速降级返回系统指标和最近缓存指标，决不在死套接字上挂起
+        if getattr(self, "_cdp_disconnected", False) or self.is_cdp_unhealthy() or not self.page or self.page.is_closed():
             return {
                 "label": label or "sample",
                 "page_scope": getattr(self, "current_page_scope", "_global_shared"),

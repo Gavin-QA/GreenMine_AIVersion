@@ -278,7 +278,8 @@ class ExplorerWorker:
         start_step: int = 0,
         max_steps: int = 2000,
         current_path: Optional[List[str]] = None,
-        active_tab: Optional[str] = None
+        active_tab: Optional[str] = None,
+        watchdog: Optional[StepWatchdog] = None
     ) -> Dict[str, Any]:
         """
         执行单次分配的子任务战术循环。
@@ -297,10 +298,13 @@ class ExplorerWorker:
         consecutive_redundant_count = 0
 
         timeout_sec = getattr(settings, "step_timeout", 90.0)
-        watchdog = StepWatchdog(timeout_sec=timeout_sec, driver=self.driver)
-        watchdog.start()
+        own_watchdog = watchdog is None
+        if own_watchdog:
+            watchdog = StepWatchdog(timeout_sec=timeout_sec, driver=self.driver)
+            watchdog.start()
         is_deadlocked = False
         deadlock_reason = ""
+        post_click_screenshot_timed_out = False
 
         for worker_step in range(1, budget + 1):
             if current_step >= max_steps:
@@ -317,6 +321,7 @@ class ExplorerWorker:
             step_img_path = self.explore_dir / f"explore_step_{current_step}.png"
             try:
                 base64_img = self.driver.capture_screenshot_base64(str(step_img_path))
+                post_click_screenshot_timed_out = False
                 logger.info(f"📸 捕获环境快照: {step_img_path.name} (全屏)")
             except Exception as e:
                 if watchdog.is_triggered():
@@ -324,8 +329,48 @@ class ExplorerWorker:
                     is_deadlocked = True
                     deadlock_reason = f"步骤 {worker_step}/{budget} 截图期间发生挂起死锁 ({timeout_sec:.0f}s)"
                     break
-                logger.error(f"❌ Worker 截图失败，中止当前任务: {e}")
-                break
+
+                err_low = str(e).lower()
+                is_timeout_err = ("timeout" in err_low) or ("timed out" in err_low)
+                if is_timeout_err:
+                    if hasattr(self.driver, "mark_cdp_timeout"):
+                        self.driver.mark_cdp_timeout(f"Worker Step {worker_step} 截图超时: {e}")
+                    logger.warning(f"⚠️ [Screenshot Freeze] Worker 截图超时 ({e})，尝试发送 Esc/清理原生弹窗解冻...")
+                    try:
+                        from utils.electron_launcher import ElectronLauncher
+                        ElectronLauncher.dismiss_native_dialogs()
+                    except Exception:
+                        pass
+                    try:
+                        import pyautogui
+                        pyautogui.press('esc')
+                        time.sleep(0.3)
+                        pyautogui.press('esc')
+                        time.sleep(0.5)
+                    except Exception:
+                        pass
+
+                    recovered = False
+                    if not post_click_screenshot_timed_out:
+                        try:
+                            base64_img = self.driver.capture_screenshot_base64(str(step_img_path))
+                            recovered = True
+                            post_click_screenshot_timed_out = False
+                            logger.info(f"✅ [Screenshot Rescue] 发送 Esc 解冻后重新截屏成功: {step_img_path.name}")
+                        except Exception as e_retry:
+                            logger.error(f"❌ [Screenshot Rescue] 解冻重试截图仍失败: {e_retry}")
+
+                    if not recovered:
+                        logger.critical(
+                            f"🚨 [Worker Deadlock] 截图连续/持续超时（疑似触发原生打印/文件选择模态弹窗导致渲染冻结），"
+                            f"立即升级为死锁脱困并执行底座冷重启！"
+                        )
+                        is_deadlocked = True
+                        deadlock_reason = f"步骤 {worker_step}/{budget} 截图超时触发页面冻结逃逸 ({e})"
+                        break
+                else:
+                    logger.error(f"❌ Worker 截图失败，中止当前任务: {e}")
+                    break
 
             info = self.driver.get_viewport_info()
             width = info.get("width", 2560)
@@ -1114,6 +1159,11 @@ class ExplorerWorker:
                                             logger.info("🤖 [Mailing Guard] 再次点击了顶部【迈灵】图标，底部对话弹窗已关闭出栈。")
                             except Exception as e_diff:
                                 logger.warning(f"⚠️ Post-Click Diff 检测执行异常: {e_diff}")
+                                diff_low = str(e_diff).lower()
+                                if "timeout" in diff_low or "timed out" in diff_low:
+                                    post_click_screenshot_timed_out = True
+                                    if hasattr(self.driver, "mark_cdp_timeout"):
+                                        self.driver.mark_cdp_timeout(f"Post-Click Diff 截图超时: {e_diff}")
 
                         action_success = True
                     except Exception as e_exec:
@@ -1459,7 +1509,9 @@ class ExplorerWorker:
                     logger.info("✅ [Worker] 批量嗅探与集中核验已达成，提前交还控制权给 Planner。")
                     break
 
-        watchdog.stop()
+        watchdog.end_step()
+        if own_watchdog:
+            watchdog.stop()
 
         if is_deadlocked:
             logger.warning("🔄 [Launcher Cold Restart] 单步看门狗已斩断死锁，正在执行应用底座冷重启以彻底恢复纯净现场...")
