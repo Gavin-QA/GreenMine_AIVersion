@@ -1,3 +1,18 @@
+# -*- coding: utf-8 -*-
+"""
+死锁自愈、硬超时强杀与受控断点续跑单元测试
+==============================================================================
+覆盖验证以下核心稳定性防线：
+1. 驱动层 CDP 不健康降级：截图/CDP 超时后跳过无超时的同步 GC 与 evaluate，防止主线程挂死；
+2. Worker 截图超时逃逸：主截图超时且 Esc 解冻无效时升级为死锁冷重启，且不提前销毁外部看门狗；
+3. ExplorerAgent 全程守护：Worker 开跑前落盘 inflight_objective.json、完成后清理，第 4 轮 CDP 不健康时跳过内存巡检；
+4. 平台侧墙钟硬超时强杀：运行超 max_times + 宽限期必强杀收尾且绝不触发续跑；
+5. 平台侧僵死熔断与受控 --resume-from 四把防死循环安全锁（陷阱跳过标记、次数封顶、预算扣减与关闭 reset_memory、极速崩溃不续跑）。
+
+运行方式：
+    .venv/Scripts/python.exe -m pytest tests/test_deadlock_recovery_and_timeout.py -v
+"""
+
 import datetime
 import json
 import sys

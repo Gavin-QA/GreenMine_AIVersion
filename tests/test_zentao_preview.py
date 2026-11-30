@@ -1,3 +1,16 @@
+# -*- coding: utf-8 -*-
+"""
+禅道缺陷提单前置预览与默认影响版本推荐单元测试
+==============================================================================
+覆盖验证以下禅道同步辅助能力：
+1. pick_default_opened_builds 自动按产品匹配最新的 Web 端与 UE 端双影响版本；
+2. 空版本列表兜底返回 trunk，以及跨产品/非标准命名版本的回退选择逻辑；
+3. 平台 /api/zentao/metadata 与缺陷提单预览接口返回字段完整且符合默认截止日期规范。
+
+运行方式：
+    .venv/Scripts/python.exe -m pytest tests/test_zentao_preview.py -v
+"""
+
 from datetime import datetime, timedelta
 from fastapi.testclient import TestClient
 

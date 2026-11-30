@@ -1,3 +1,16 @@
+# -*- coding: utf-8 -*-
+"""
+统一管控平台路由与静态报告资源集成冒烟测试
+==============================================================================
+覆盖验证以下平台核心页面与静态资源访问链路：
+1. 控制台首页 GET / 正常返回 200；
+2. 报告大盘规范入口 GET /report-hub 302 重定向至 /reports/runs/index.html；
+3. 大盘首页、单次测试运行报告 report.html 及截图静态资源均可正常加载。
+
+运行方式：
+    .venv/Scripts/python.exe -m pytest tests/test_unified_platform.py -v
+"""
+
 import sys
 from pathlib import Path
 if sys.platform == "win32":
