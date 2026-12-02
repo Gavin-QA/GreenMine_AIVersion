@@ -176,6 +176,35 @@ apps:
       environments:
         prod: "https://yulinxi.silicelement.com"
 
+  # ----------------------------------------------------------------------------
+  # 方案六：龙蟒矿山大屏项目 (LongMang - 纯 UE5 像素流)
+  # ----------------------------------------------------------------------------
+  longmang:
+    name: "龙蟒矿山 (LongMang)"
+    short_name: "龙蟒"
+    desc: "龙蟒数字孪生大屏系统（Electron 像素流外壳 + 纯 UE5 内部 UI）"
+    exe_path: "D:\\LargeScreen\\longmangmailingstream\\se-launcher-longmangmailingstream\\se-launcher-longmangmailingstream.exe"
+    rules_file: "docs/explore_rules_longmang.md"
+    debug_port: 9223
+    engine_type: "ue5"                   # 伴生 UE5 像素流渲染
+    ue_process_name: "LongMang.exe"      # 伴生 UE 进程镜像名
+    orbit_mouse_button: "right"          # UE5 三维视口右键旋转
+    expected_page_url: ""                # 纯 UE 像素流无固定 main.html，留空自动锁定主视口
+    expected_page_title: ""
+    startup_timeout: 60.0                # 纯 UE5 工程冷启动与像素流握手时间较长
+    start_delay: 15.0
+    no_proxy: "127.0.0.1,localhost,ai.silicelement.com,::1"
+    viewport:
+      width: 2048
+      height: 1152
+      device_pixel_ratio: 1.0
+    zentao_product_id: 11
+    zentao_project_id: 0
+    zentao_execution_id: 0
+    env_check:
+      enabled: false                     # 纯 UE 架构无外层前端静态包与 nplusoneUrl
+      strict: false
+
 explorer:
   max_planner_failures: 8    # Planner 连续规划失败安全熔断上限 (防止死锁)
   max_tokens: 1024           # 视觉规划单次输出 Token 上限

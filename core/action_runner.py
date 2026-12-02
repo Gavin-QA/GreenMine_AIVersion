@@ -45,12 +45,21 @@ class ActionRunner:
         logger.info(f"▶️ 开始执行巡检用例: {case_name}")
         logger.info("=" * 60)
 
-        # 用例启动前静默锚定初始内存水位基线，供后续 memory_leak_check 步骤执行增量对比
+        # 用例启动前静默锚定初始内存水位与原生引擎崩溃基线，供后续探针执行增量对比
         try:
             if hasattr(self.driver, "record_memory_snapshot"):
                 self.driver.record_memory_snapshot(label=f"case_start:{case_name}", set_as_baseline=True, trigger_gc=True)
         except Exception as e_mem:
             logger.debug(f"[MemoryProbe] 初始化用例内存基线跳过: {e_mem}")
+        try:
+            engine = getattr(self.driver, "engine", None)
+            if engine and hasattr(engine, "snapshot_crash_baseline"):
+                from config.settings import settings
+                active_app = getattr(settings, "active_app", "")
+                app_cfg = settings.get_app_config(active_app) if hasattr(settings, "get_app_config") else {}
+                engine.snapshot_crash_baseline(app_name=active_app, app_cfg=app_cfg)
+        except Exception as e_crash_base:
+            logger.debug(f"[EngineCrashProbe] 初始化引擎崩溃基线跳过: {e_crash_base}")
 
         errors = []
         interactive_types = {"action", "input", "drag", "slide", "zoom", "rotate_3d", "scroll", "canvas_stress_drag", "back"}
@@ -79,9 +88,28 @@ class ActionRunner:
             except Exception as e:
                 # 出现异常时，立刻留存案发现场截图至当前运行的专属截图目录
                 crash_pic = screenshot_path(f"{path.stem}_CRASH_step_{i}", run_id=curr_run_id)
-                self.driver.capture_screenshot(str(crash_pic))
+                try:
+                    self.driver.capture_screenshot(str(crash_pic))
+                except Exception:
+                    pass
                 logger.error(f"❌ 步骤 {i} 执行失败！现场已保存: {crash_pic}")
                 logger.error(f"异常详情: {e}")
+
+                # 联动收割底层渲染引擎崩溃现场（如 UE5 Crash Dump / 致命日志 / 崩溃前性能水位）
+                actual_result_text = str(e)
+                try:
+                    engine = getattr(self.driver, "engine", None)
+                    if engine and hasattr(engine, "harvest_crash_diagnostics"):
+                        crash_diag = engine.harvest_crash_diagnostics(
+                            perf_timeline=getattr(self.driver, "memory_timeline", None),
+                            include_ensures=False,
+                        )
+                        diag_text = str(crash_diag.get("diagnostic_text") or "").strip()
+                        if diag_text and diag_text not in actual_result_text:
+                            actual_result_text = f"{actual_result_text}\n\n[渲染引擎崩溃取证]\n{diag_text}"
+                            logger.error(f"🔬 [EngineCrashProbe] 伴随捕获渲染引擎异常证据:\n{diag_text}")
+                except Exception as e_harv:
+                    logger.debug(f"[EngineCrashProbe] 收割崩溃现场跳过: {e_harv}")
                 
                 # 记录缺陷并收敛至单次运行目录与全局资产库
                 title = f"[{path.stem}] Step {i} 异常崩溃"
@@ -90,16 +118,43 @@ class ActionRunner:
                     run_id=curr_run_id,
                     title=title,
                     step_prompt=prompt_text,
-                    actual_result=str(e),
-                    crash_image_path=str(crash_pic),
+                    actual_result=actual_result_text,
+                    crash_image_path=str(crash_pic) if Path(crash_pic).exists() else None,
                     before_image_path=str(before_pic) if before_pic and Path(before_pic).exists() else None
                 )
                 
                 if step.get("ignore_error", should_ignore):
                     logger.warning(f"⚠️ 步骤 {i} 触发了 ignore_error 机制，记录错误并继续往下执行。")
-                    errors.append(f"Step {i}: {str(e)}")
+                    errors.append(f"Step {i}: {actual_result_text}")
                 else:
                     raise ActionRunnerException(f"用例执行失败: {case_name} -> Step {i}") from e
+
+        # 用例收尾兜底核验：检查全程是否发生了无声的底层原生引擎致命崩溃
+        try:
+            engine = getattr(self.driver, "engine", None)
+            if engine and hasattr(engine, "harvest_crash_diagnostics"):
+                final_diag = engine.harvest_crash_diagnostics(
+                    perf_timeline=getattr(self.driver, "memory_timeline", None),
+                    include_ensures=False,
+                )
+                if final_diag.get("has_fatal_crash"):
+                    diag_text = str(final_diag.get("diagnostic_text") or "检测到渲染引擎致命崩溃")
+                    curr_run_id = report_run_id()
+                    crash_pic = screenshot_path(f"{path.stem}_CRASH_engine_final", run_id=curr_run_id)
+                    try:
+                        self.driver.capture_screenshot(str(crash_pic))
+                    except Exception:
+                        pass
+                    self.bug_reporter.report_bug(
+                        run_id=curr_run_id,
+                        title=f"[{path.stem}] 渲染引擎运行期崩溃",
+                        step_prompt=f"用例《{case_name}》运行期间引擎稳定性守卫",
+                        actual_result=diag_text,
+                        crash_image_path=str(crash_pic) if Path(crash_pic).exists() else None,
+                    )
+                    errors.append(f"EngineCrash: {diag_text}")
+        except Exception as e_final_harv:
+            logger.debug(f"[EngineCrashProbe] 收尾引擎崩溃校验跳过: {e_final_harv}")
 
         if errors:
             logger.error("=" * 60)
@@ -828,6 +883,19 @@ class ActionRunner:
         max_companion_mb = float(step.get("max_companion_mb", 6144.0))
         max_host_load_percent = float(step.get("max_host_load_percent", 90.0))
 
+        def _opt_float(*keys: str) -> Optional[float]:
+            for k in keys:
+                val = step.get(k)
+                if val is not None and str(val).strip() != "":
+                    return float(val)
+            return None
+
+        max_companion_commit_mb = _opt_float("max_companion_commit_mb", "max_ue_commit_mb")
+        max_companion_growth_mb = _opt_float("max_companion_growth_mb", "max_ue_growth_mb")
+        max_gpu_memory_mb = _opt_float("max_gpu_memory_mb", "max_vram_mb")
+        max_gpu_growth_mb = _opt_float("max_gpu_growth_mb", "max_vram_growth_mb")
+        min_fps = _opt_float("min_fps", "min_webrtc_fps")
+
         passed, summary, _ = self.driver.check_memory_leak(
             label=label,
             max_heap_mb=max_heap_mb,
@@ -837,6 +905,11 @@ class ActionRunner:
             max_listener_growth=max_listener_growth,
             max_companion_mb=max_companion_mb,
             max_host_load_percent=max_host_load_percent,
+            max_companion_commit_mb=max_companion_commit_mb,
+            max_companion_growth_mb=max_companion_growth_mb,
+            max_gpu_memory_mb=max_gpu_memory_mb,
+            max_gpu_growth_mb=max_gpu_growth_mb,
+            min_fps=min_fps,
             trigger_gc=trigger_gc
         )
         if not passed:

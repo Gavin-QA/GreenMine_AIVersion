@@ -1,0 +1,51 @@
+name: "UE5 像素流通用性能与稳定性压测"
+description: "标准产品通用 UE5 压测用例（适用龙蟒及所有 UE5 像素流项目）：覆盖首屏就绪、内存/显存基线锚定、多轮 3D 高强度旋转缩放抗压、防假死时序核验、静置回落与 UE Commit/VRAM/FPS 泄漏断言"
+
+steps:
+  # 1. 智能等待 UE5 三维像素流主画面就绪
+  - type: wait_for
+    prompt: "画面已完整渲染出三维矿山数字孪生场景或主界面，非白屏、非纯黑屏且非运维初始化配置界面"
+    timeout: 60
+    interval: 4
+
+  # 2. 锚定初始性能基线（UE RAM / Commit、GPU VRAM、WebRTC FPS）
+  - type: memory_leak_check
+    mode: baseline
+    prompt: "压测前初始内存与显存基线"
+
+  # 3. 第 1 轮高强度三维视角甩动 + LOD 远近景高频缩放风暴
+  - type: canvas_stress_drag
+    prompt: "检查三维场景在第 1 轮剧烈旋转缩放压测后依然正常渲染，未出现黑屏、破面或像素流断开提示"
+    mode: hybrid
+    rounds: 4
+    radius: 300
+    visual_assert: true
+
+  # 4. 中期防假死时序对比（验证动态渲染与推流未停顿）
+  - type: freeze_check
+    prompt: "观察三维场景画面或界面动态元素，确认 5 秒内画面或数据存在正常刷新，未出现画面冻结假死"
+    wait_seconds: 5.0
+
+  # 5. 第 2 轮持续三维漫游与缩放压测（放大显存/Commit 泄漏暴露）
+  - type: canvas_stress_drag
+    prompt: "检查三维场景在第 2 轮高强度抗压后依然稳定渲染，未发生 UE 崩溃、材质异常或推流中断"
+    mode: hybrid
+    rounds: 5
+    radius: 320
+    visual_assert: true
+
+  # 6. 缓冲静置，给 UE 垃圾回收与显存池释放留出窗口
+  - type: wait
+    seconds: 8
+
+  # 7. 终期全栈内存、UE Commit、GPU 显存与 WebRTC 帧率综合断言（同时自动触发 UE 崩溃收割校验）
+  - type: memory_leak_check
+    mode: assert
+    prompt: "压测结束 UE 内存/显存与帧率终期验收"
+    max_companion_mb: 8192
+    max_ue_commit_mb: 12288
+    max_ue_growth_mb: 2048
+    max_vram_mb: 10240
+    max_vram_growth_mb: 2048
+    min_fps: 10
+    max_host_load_percent: 90

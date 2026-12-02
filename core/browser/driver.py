@@ -121,6 +121,10 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
             app_cfg = {"ue_process_name": settings.ue_process_name}
         self.engine = get_engine_adapter_for_app(getattr(settings, "active_app", None))
         self.engine.wait_ready(self.launcher, app_cfg, timeout=settings.startup_timeout)
+        self.engine.snapshot_crash_baseline(
+            app_name=getattr(settings, "active_app", ""),
+            app_cfg=app_cfg,
+        )
 
         # ========================================================
         # [Startup Probe] 页面真实跳转与大屏就绪探针
@@ -1342,10 +1346,24 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
 
         if set_as_baseline or getattr(self, "memory_baseline", None) is None:
             self.memory_baseline = dict(snap)
+            extra_parts: List[str] = []
+            if snap.get("companion_mem_mb"):
+                c_name = snap.get("companion_name") or "UE"
+                c_commit = snap.get("companion_commit_mb", 0.0)
+                extra_parts.append(f"{c_name}={snap['companion_mem_mb']}MB(Commit={c_commit}MB)")
+            if snap.get("gpu_memory_mb") is not None:
+                g_use = snap.get("gpu_usage_percent")
+                g_str = f"VRAM={snap['gpu_memory_mb']}MB"
+                if g_use is not None:
+                    g_str += f"(GPU={g_use}%)"
+                extra_parts.append(g_str)
+            if snap.get("webrtc_fps") is not None:
+                extra_parts.append(f"FPS={snap['webrtc_fps']}")
+            extra_txt = (", " + ", ".join(extra_parts)) if extra_parts else ""
             logger.info(
                 f"📌 [MemoryProbe] 已锚定内存基线 [{label}]: "
                 f"JSHeap={snap['js_heap_used_mb']}MB, DOM={snap['dom_nodes']}, Listeners={snap['js_event_listeners']}, "
-                f"ECharts={snap['echarts_instances']}, Canvas={snap['canvas_count']}"
+                f"ECharts={snap['echarts_instances']}, Canvas={snap['canvas_count']}{extra_txt}"
             )
         return snap
 
@@ -1359,10 +1377,15 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         max_listener_growth: int = 5000,
         max_companion_mb: float = 6144.0,
         max_host_load_percent: float = 90.0,
+        max_companion_commit_mb: Optional[float] = None,
+        max_companion_growth_mb: Optional[float] = None,
+        max_gpu_memory_mb: Optional[float] = None,
+        max_gpu_growth_mb: Optional[float] = None,
+        min_fps: Optional[float] = None,
         trigger_gc: bool = True
     ) -> Tuple[bool, str, Dict[str, Any]]:
         """
-        执行强制 GC 后的内存/显存句柄与 DOM/监听器泄漏综合判定。
+        执行强制 GC 后的全栈内存/显存句柄、UE 渲染引擎与 DOM/监听器泄漏综合判定。
         返回: (passed: bool, diagnostic_summary: str, current_snapshot: dict)
         """
         if getattr(self, "_cdp_disconnected", False) or not self.page or self.page.is_closed():
@@ -1386,12 +1409,25 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         base_listeners = int(base.get("js_event_listeners", 0))
         listener_growth = curr_listeners - base_listeners
 
-        # 检测最近 4 次采样是否呈严格单调递增不回落趋势
-        recent_heaps = [float(s.get("js_heap_used_mb", 0.0)) for s in (self.memory_timeline or [])[-4:]]
+        # 检测最近 4 次采样是否呈严格单调递增不回落趋势 (JSHeap / UE Commit / GPU VRAM)
+        timeline_tail = (self.memory_timeline or [])[-4:]
+        recent_heaps = [float(s.get("js_heap_used_mb", 0.0)) for s in timeline_tail]
         is_monotonic_rising = (
             len(recent_heaps) == 4
             and recent_heaps[0] < recent_heaps[1] < recent_heaps[2] < recent_heaps[3]
             and (recent_heaps[-1] - recent_heaps[0]) >= 50.0
+        )
+        recent_commits = [float(s.get("companion_commit_mb", 0.0)) for s in timeline_tail if s.get("companion_commit_mb")]
+        is_commit_rising = (
+            len(recent_commits) == 4
+            and recent_commits[0] < recent_commits[1] < recent_commits[2] < recent_commits[3]
+            and (recent_commits[-1] - recent_commits[0]) >= 256.0
+        )
+        recent_vrams = [float(s.get("gpu_memory_mb")) for s in timeline_tail if s.get("gpu_memory_mb") is not None]
+        is_vram_rising = (
+            len(recent_vrams) == 4
+            and recent_vrams[0] < recent_vrams[1] < recent_vrams[2] < recent_vrams[3]
+            and (recent_vrams[-1] - recent_vrams[0]) >= 256.0
         )
 
         breaches: List[str] = []
@@ -1406,11 +1442,14 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         if listener_growth > max_listener_growth:
             breaches.append(f"全局 JS 事件监听器严重泄漏未解绑 (净增 +{listener_growth} 个 > 阈值 +{max_listener_growth}, 当前 {curr_listeners})")
 
-        # 检查外部伴生引擎 (UE 等 C++ 进程) 与宿主机内存
+        # 检查外部伴生引擎 (UE 等 C++ 进程) 物理内存、虚拟提交量与宿主机内存
         # 规则：启动前 5 分钟冷加载波动（或未超过 12GB 绝对安全线且相对基线未净增 +2048MB）不判为泄漏
         curr_comp_mb = float(curr.get("companion_mem_mb", 0.0))
         base_comp_mb = float(base.get("companion_mem_mb", 0.0))
         comp_growth_mb = round(curr_comp_mb - base_comp_mb, 1)
+        curr_comp_commit_mb = float(curr.get("companion_commit_mb", 0.0))
+        base_comp_commit_mb = float(base.get("companion_commit_mb", 0.0))
+        comp_commit_growth_mb = round(curr_comp_commit_mb - base_comp_commit_mb, 1)
         elapsed_from_base_sec = max(0.0, float(curr.get("timestamp", 0.0)) - float(base.get("timestamp", 0.0)))
         comp_name = curr.get("companion_name") or "伴生引擎进程"
         host_load = int(curr.get("host_load_percent", 0))
@@ -1428,6 +1467,47 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
                 f"伴生引擎 [{comp_name}] 物理内存超限 ({curr_comp_mb:.1f}MB > 警戒线 {max_companion_mb:.1f}MB, "
                 f"基线 {base_comp_mb:.1f}MB, Δ={comp_growth_mb:+.1f}MB)"
             )
+        if max_companion_commit_mb is not None and max_companion_commit_mb > 0 and curr_comp_commit_mb > max_companion_commit_mb:
+            breaches.append(
+                f"伴生引擎 [{comp_name}] 虚拟提交量(Commit)超限 ({curr_comp_commit_mb:.1f}MB > 阈值 {max_companion_commit_mb:.1f}MB, "
+                f"基线 {base_comp_commit_mb:.1f}MB, Δ={comp_commit_growth_mb:+.1f}MB)"
+            )
+        if max_companion_growth_mb is not None and max_companion_growth_mb > 0:
+            if base_comp_commit_mb > 0 and comp_commit_growth_mb > max_companion_growth_mb:
+                breaches.append(
+                    f"伴生引擎 [{comp_name}] 虚拟提交量(Commit)净增长超限 (+{comp_commit_growth_mb:.1f}MB > 阈值 +{max_companion_growth_mb:.1f}MB, "
+                    f"基线 {base_comp_commit_mb:.1f}MB -> 当前 {curr_comp_commit_mb:.1f}MB)"
+                )
+            elif base_comp_mb > 0 and comp_growth_mb > max_companion_growth_mb:
+                breaches.append(
+                    f"伴生引擎 [{comp_name}] 物理内存(RAM)净增长超限 (+{comp_growth_mb:.1f}MB > 阈值 +{max_companion_growth_mb:.1f}MB, "
+                    f"基线 {base_comp_mb:.1f}MB -> 当前 {curr_comp_mb:.1f}MB)"
+                )
+
+        # 检查独立显卡 GPU 显存 (VRAM) 与 WebRTC 实时帧率 (FPS)
+        curr_vram = curr.get("gpu_memory_mb")
+        base_vram = base.get("gpu_memory_mb")
+        vram_growth_mb = (
+            round(float(curr_vram) - float(base_vram), 1)
+            if curr_vram is not None and base_vram is not None
+            else None
+        )
+        if max_gpu_memory_mb is not None and max_gpu_memory_mb > 0 and curr_vram is not None and float(curr_vram) > max_gpu_memory_mb:
+            breaches.append(
+                f"独立显卡显存(VRAM)超限 ({float(curr_vram):.1f}MB > 阈值 {max_gpu_memory_mb:.1f}MB)"
+            )
+        if max_gpu_growth_mb is not None and max_gpu_growth_mb > 0 and vram_growth_mb is not None and vram_growth_mb > max_gpu_growth_mb:
+            breaches.append(
+                f"独立显卡显存(VRAM)相对基线净增长超限 (+{vram_growth_mb:.1f}MB > 阈值 +{max_gpu_growth_mb:.1f}MB, "
+                f"基线 {float(base_vram):.1f}MB -> 当前 {float(curr_vram):.1f}MB)"
+            )
+
+        curr_fps = curr.get("webrtc_fps")
+        if min_fps is not None and min_fps > 0 and curr_fps is not None and float(curr_fps) < min_fps:
+            breaches.append(
+                f"WebRTC 像素流实时帧率跌破下限 ({float(curr_fps):.1f} FPS < 阈值 {min_fps:.1f} FPS)"
+            )
+
         if host_load > max_host_load_percent:
             breaches.append(f"宿主机物理内存严重告急 ({host_load}% > 警戒线 {max_host_load_percent:.0f}%, 剩余 {curr.get('host_avail_mb', 0)}MB)")
 
@@ -1435,25 +1515,48 @@ class ElectronDriver(WebGLProbeMixin, NetworkMonitorMixin, DomExtractorMixin, Sc
         for wc in webgl_crashes:
             breaches.append(str(wc.get("msg") or "WebGL 显存上下文丢失崩溃"))
 
+        # 联动底层渲染引擎原生崩溃检查 (例如 UE5 进程异常退出 / D3D12 崩溃 / OOM)
+        if hasattr(self, "engine") and hasattr(self.engine, "harvest_crash_diagnostics"):
+            crash_diag = self.engine.harvest_crash_diagnostics(
+                perf_timeline=getattr(self, "memory_timeline", None),
+                include_ensures=False,
+            )
+            if crash_diag.get("has_fatal_crash") and crash_diag.get("diagnostic_text"):
+                breaches.append(crash_diag["diagnostic_text"])
+
         metrics_brief = (
             f"JSHeap: {base_heap}MB -> {curr_heap}MB (Δ={heap_growth_mb:+.2f}MB, {heap_ratio}x) | "
             f"DOM: {base_nodes} -> {curr_nodes} (Δ={node_growth:+d}) | "
             f"Listeners: {base_listeners} -> {curr_listeners} (Δ={listener_growth:+d}) | "
             f"ECharts={curr.get('echarts_instances', 0)}, Canvas={curr.get('canvas_count', 0)}, Video={curr.get('video_count', 0)}"
         )
-        if comp_name and curr_comp_mb > 0:
-            metrics_brief += f" | {comp_name}={curr_comp_mb:.1f}MB"
+        if comp_name and (curr_comp_mb > 0 or curr_comp_commit_mb > 0):
+            metrics_brief += (
+                f" | {comp_name}: RAM={curr_comp_mb:.1f}MB(Δ={comp_growth_mb:+.1f}MB), "
+                f"Commit={curr_comp_commit_mb:.1f}MB(Δ={comp_commit_growth_mb:+.1f}MB)"
+            )
+        if curr_vram is not None:
+            vram_delta_str = f"(Δ={vram_growth_mb:+.1f}MB)" if vram_growth_mb is not None else ""
+            gpu_use = curr.get("gpu_usage_percent")
+            gpu_str = f", GPU={gpu_use}%" if gpu_use is not None else ""
+            metrics_brief += f" | VRAM={float(curr_vram):.1f}MB{vram_delta_str}{gpu_str}"
+        if curr_fps is not None:
+            metrics_brief += f" | FPS={curr_fps}"
         if host_load > 0:
-            metrics_brief += f" | HostRAM={host_load}%" 
+            metrics_brief += f" | HostRAM={host_load}%"
         if is_monotonic_rising:
-            metrics_brief += f" | ⚠️ 最近4次采样呈单调持续上涨趋势 {recent_heaps}"
+            metrics_brief += f" | ⚠️ JSHeap近4点单调上涨 {recent_heaps}"
+        if is_commit_rising:
+            metrics_brief += f" | ⚠️ UE Commit近4点单调上涨 {recent_commits}"
+        if is_vram_rising:
+            metrics_brief += f" | ⚠️ GPU VRAM近4点单调上涨 {recent_vrams}"
 
         if breaches:
-            summary = f"【前端内存/显存资源泄漏】{'; '.join(breaches)} | 探针详情: {metrics_brief}"
-            logger.error(f"🚨 [MemoryProbe] 内存泄漏探针告警: {summary}")
+            summary = f"【全栈内存/显存与渲染性能告警】{'; '.join(breaches)} | 探针详情: {metrics_brief}"
+            logger.error(f"🚨 [MemoryProbe] 内存/显存探针告警: {summary}")
             return False, summary, curr
 
-        summary = f"内存与渲染句柄水位健康 | {metrics_brief}"
+        summary = f"内存、显存与渲染水位健康 | {metrics_brief}"
         logger.info(f"💚 [MemoryProbe] 探针核验通过 [{label}]: {summary}")
         return True, summary, curr
 

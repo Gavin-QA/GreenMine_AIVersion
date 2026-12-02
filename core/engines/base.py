@@ -67,6 +67,26 @@ class RenderEngineAdapter(ABC):
     ) -> Optional[float]:
         """采集当前渲染引擎的实时帧率 (FPS)"""
 
+    def snapshot_crash_baseline(self, app_name: str = "", app_cfg: Optional[Dict[str, Any]] = None) -> bool:
+        """测试前锚定渲染引擎崩溃基线（默认无操作，由具体原生引擎适配器覆写）"""
+        return False
+
+    def harvest_crash_diagnostics(
+        self,
+        perf_timeline: Optional[List[Dict[str, Any]]] = None,
+        include_ensures: bool = False,
+        app_name: str = "",
+    ) -> Dict[str, Any]:
+        """增量收割渲染引擎崩溃现场与诊断摘要（默认返回空健康结果）"""
+        return {
+            "has_fatal_crash": False,
+            "process_exited": False,
+            "fatal_crashes": [],
+            "ensure_warnings": [],
+            "log_fatal_hits": [],
+            "diagnostic_text": "",
+        }
+
     # ------------------------------------------------------------------
     # 通用进程探测与采样辅助方法
     # ------------------------------------------------------------------

@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 import psutil
 
 from utils.system_guard import SystemMemoryGuard
+from utils.ue_crash_harvester import UECrashHarvester
 from .base import RenderEngineAdapter
 
 logger = logging.getLogger("core.engines.ue5")
@@ -24,6 +25,42 @@ class UE5EngineAdapter(RenderEngineAdapter):
     chart_title = "伴生 UE5 引擎与 WebRTC 像素流 / GPU (CPU / 内存 / FPS)"
     fps_label = "WebRTC FPS"
     default_orbit_button = "right"
+
+    def __init__(self) -> None:
+        self._crash_harvesters: Dict[str, UECrashHarvester] = {}
+        self._active_harvester_app: str = ""
+
+    def snapshot_crash_baseline(self, app_name: str = "", app_cfg: Optional[Dict[str, Any]] = None) -> bool:
+        """在启动就绪或用例开始时锚定 UE5 崩溃目录与日志基线（按应用隔离）"""
+        try:
+            key = (app_name or "default").strip().lower()
+            harvester = UECrashHarvester(app_name=app_name, app_cfg=app_cfg)
+            ok = harvester.snapshot_baseline()
+            self._crash_harvesters[key] = harvester
+            self._active_harvester_app = key
+            return ok
+        except Exception as e:
+            logger.debug(f"[UE5Adapter] 锚定 UE 崩溃基线跳过: {e}")
+            return False
+
+    def harvest_crash_diagnostics(
+        self,
+        perf_timeline: Optional[List[Dict[str, Any]]] = None,
+        include_ensures: bool = False,
+        app_name: str = "",
+    ) -> Dict[str, Any]:
+        """增量收割 UE5 崩溃 Dump、日志致命特征与进程退出状态"""
+        key = (app_name or self._active_harvester_app or "").strip().lower()
+        harvester = self._crash_harvesters.get(key)
+        if harvester is None:
+            return super().harvest_crash_diagnostics(perf_timeline=perf_timeline, include_ensures=include_ensures)
+        try:
+            res = harvester.harvest(include_ensures=include_ensures)
+            res["diagnostic_text"] = UECrashHarvester.format_diagnostic_report(res, perf_timeline=perf_timeline)
+            return res
+        except Exception as e:
+            logger.debug(f"[UE5Adapter] 收割 UE 崩溃现场跳过: {e}")
+            return super().harvest_crash_diagnostics(perf_timeline=perf_timeline, include_ensures=include_ensures)
 
     def wait_ready(self, launcher: Any, app_cfg: Dict[str, Any], timeout: float = 40.0) -> None:
         ue_name = str(app_cfg.get("ue_process_name") or "").strip()
@@ -90,6 +127,15 @@ class UE5EngineAdapter(RenderEngineAdapter):
                 ],
             )
         )
+
+        # 联动原生 UE 崩溃收割器：检测进程意外退出、新增致命 Crash Dump 与日志致命报错
+        crash_diag = self.harvest_crash_diagnostics(
+            perf_timeline=getattr(driver, "memory_timeline", None),
+            include_ensures=False,
+        )
+        if crash_diag.get("has_fatal_crash") and crash_diag.get("diagnostic_text"):
+            issues.append(crash_diag["diagnostic_text"])
+
         return {"healthy": len(issues) == 0, "issues": issues}
 
     def collect_process_metrics(
