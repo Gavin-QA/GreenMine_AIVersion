@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
 """
-utils/menu_scanner.py —— 离线全量菜单自动扫描与规则文档同步工具
+utils/menu_scanner.py —— 全量菜单自动扫描与规则文档同步工具
 
 核心特性：
-1. 100% 离线、零大模型、零网络依赖：纯代码自动识别大屏一级/二级菜单结构。
-2. 双引擎架构：
-   - 引擎 A (Static Bundle Scanner): 直接解析本地前端构建包 (BIG_SCREEN_DIST/assets/screenConfig*.js)，
+1. 三擎自适应架构（完全通用，零项目硬编码）：
+   - 引擎 A (Static Bundle Scanner): 离线零模型，直接解析本地前端构建包 (BIG_SCREEN_DIST/assets/screenConfig*.js)，
      通过纯 Python 词法/递归下降 JS 字面量解析器毫秒级提取完整菜单树、路由路径与左右分布。
-   - 引擎 B (Live CDP DOM Scanner): 当项目无 screenConfig 前端包（如老 UE5 架构）时，
-     通过 Electron CDP 挂载页面并在顶栏导航逐项执行物理悬停探测，离线采集全部下拉二级菜单。
-3. 自动同步更新 `docs/explore_rules_<app>.md` 的“二、全量菜单结构与导航映射表”，
+   - 引擎 B (Live CDP DOM Scanner): 离线零模型，当项目无 screenConfig 前端包时，
+     通过 Electron CDP 挂载页面并在顶栏导航逐项执行物理悬停探测，采集全部下拉二级菜单。
+   - 引擎 C (Live Vision Hover Scanner): 针对纯 UE5 / Canvas / 无 2D HTML 菜单 DOM 的大屏应用，
+     在引擎 A/B 均未命中时自动降级触发：通过多模态视觉识别顶栏一级菜单坐标 -> 平滑悬停触发下拉 ->
+     双图对比识别刚展开的二级菜单列表。
+2. 自动同步更新 `docs/explore_rules_<app>.md` 的“二、全量菜单结构与导航映射表”，
    完整保留上半部分交互规则，生成严格兼容 PageMapBuilder.parse_base_rules() 的 Markdown 表格。
 """
 
@@ -441,25 +443,257 @@ def scan_menus_static(app_key: str) -> Tuple[List[MenuEntry], str]:
 
 
 # =============================================================================
-# 引擎 B：实机 CDP DOM 悬停扫描 (零 AI、纯 Playwright 物理悬停兜底)
+# 引擎 B：实机 CDP DOM 悬停扫描 + 引擎 C：纯视觉悬停菜单扫描 (适配纯 UE / Canvas)
 # =============================================================================
 
-def scan_menus_live(app_key: str, start_delay: float = 12.0) -> Tuple[List[MenuEntry], str]:
+_VISION_L1_SYSTEM_PROMPT = """你是一位资深的数字孪生大屏 UI 视觉分析专家。
+任务：从大屏首页截图中，精准识别屏幕顶部导航栏里的所有【一级业务菜单按钮】及其中心坐标。
+
+必须遵守的严格规则：
+1. 只提取顶部横向主导航栏中的一级业务模块按钮（例如“首页”、“安全管理”、“生产管理”、“设备管理”、“智控管理”等）。
+2. 严禁包含：大屏主标题文字、天气/时间/日期、退出/关闭/最大化按钮、“一键隐藏/收起”按钮、以及屏幕左侧/右侧/底部的业务卡片或浮窗图标。
+3. 每个菜单给出归一化比例坐标 x_percent (0.0~1.0，从左到右) 和 y_percent (0.0~1.0，从上到下)，坐标必须精准落在按钮文字正中心。
+4. 按从左到右顺序输出严格合法的 JSON：
+{
+  "menus": [
+    {"title": "首页", "x_percent": 0.36, "y_percent": 0.055},
+    {"title": "安全管理", "x_percent": 0.44, "y_percent": 0.055}
+  ]
+}
+"""
+
+_VISION_L2_SYSTEM_PROMPT = """你是一位资深的数字孪生大屏 UI 视觉对比专家。
+你将收到两张同一大屏的截图：
+- 图 1：鼠标悬停前的基线画面（未展开下拉菜单）。
+- 图 2：鼠标刚刚悬停在顶栏一级菜单【目标菜单】上之后的画面。
+
+任务：对比图 2 与图 1，只提取图 2 中在【目标菜单】正下方或邻近区域**新弹出展开的二级下拉菜单项**。
+
+必须遵守的严格规则：
+1. 只能提取因为本次悬停而**新出现**的下拉子菜单文字；若图 2 相比图 1 没有弹出任何下拉菜单，返回空数组 []。
+2. 严禁把原本就存在的三维标注标签、左侧/右侧常驻面板文字、顶部其他一级菜单文字或底部字幕误认为二级菜单。
+3. 严禁包含一级菜单本身的名称。
+4. 按下拉列表从上到下的顺序输出严格合法的 JSON：
+{
+  "has_dropdown": true,
+  "submenus": ["子菜单1", "子菜单2"]
+}
+"""
+
+
+def _normalize_vision_coord(val: Any, span: int) -> int:
+    """将模型返回的坐标（支持 0~1 比例、0~100 百分数或 0~1000 归一化）稳健换算为像素坐标"""
+    num = float(val)
+    if num > 100.0:
+        ratio = num / 1000.0
+    elif num > 1.0:
+        ratio = num / 100.0
+    else:
+        ratio = num
+    ratio = max(0.0, min(1.0, ratio))
+    return int(round(ratio * span))
+
+
+def _scan_menus_vision_with_driver(
+    driver: Any,
+    app_key: str,
+    hover_delay: float = 1.2,
+    vision_agent: Optional[Any] = None,
+) -> Tuple[List[MenuEntry], str]:
     """
-    引擎 B：不调用大模型，直接启动目标客户端并通过 CDP DOM 探针逐项悬停顶栏一级菜单，
-    采集全部真实可见的二级下拉菜单。
+    引擎 C 核心实现（复用已启动的 ElectronDriver）：
+    通过多模态视觉定位顶栏一级菜单 -> 逐项平滑悬停 -> 双图对比提取展开的二级菜单列表。
+    完全通用，零项目硬编码，原生适配纯 UE5 / Canvas / WebGL 无 DOM 菜单场景。
     """
+    if vision_agent is None:
+        from core.vision.agent import VisionAgent
+        vision_agent = VisionAgent()
+
+    viewport = driver.get_viewport_info()
+    vw = int(viewport.get("width") or 2560)
+    vh = int(viewport.get("height") or 1440)
+
+    def _safe_screenshot_b64() -> str:
+        last_err = None
+        for attempt in range(2):
+            try:
+                return driver.capture_screenshot_base64()
+            except Exception as e:
+                last_err = e
+                if attempt == 0:
+                    logger.warning(f"⚠️ [VisionMenuScanner] 截屏超时/抖动 ({e})，等待 3 秒后重试...")
+                    time.sleep(3.0)
+        raise last_err
+
+    # 1. 先将鼠标停在中部安全区，采集无下拉菜单的纯净基线图
+    neutral_x, neutral_y = vw // 2, int(vh * 0.55)
+    try:
+        driver.hover(neutral_x, neutral_y, delay_after=0.4)
+    except Exception:
+        pass
+    base_b64 = _safe_screenshot_b64()
+
+    # 2. 视觉识别顶栏全部一级菜单名称与中心坐标
+    l1_resp = vision_agent._call_llm(
+        system_prompt=_VISION_L1_SYSTEM_PROMPT,
+        user_prompt="请识别附图中顶部主导航栏的所有一级业务菜单名称及其中心比例坐标。",
+        base64_image=base_b64,
+    )
+    raw_l1_list = l1_resp.get("menus") if isinstance(l1_resp, dict) else []
+    if not isinstance(raw_l1_list, list) or not raw_l1_list:
+        return [], f"实机纯视觉扫描未识别到顶栏一级菜单 (app={app_key})"
+
+    ignore_re = re.compile(r"^(退出|关闭|隐藏|一键隐藏|一键展开|展开|收起|确定|取消|返回|\d{2}:\d{2}|\d{4}[-/])")
+    l1_buttons: List[Dict[str, Any]] = []
+    seen_l1 = set()
+    for item in raw_l1_list:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        if not title or len(title) < 2 or len(title) > 16 or ignore_re.match(title):
+            continue
+        if title in seen_l1:
+            continue
+        if item.get("x_percent") is None or item.get("y_percent") is None:
+            continue
+        try:
+            abs_x = _normalize_vision_coord(item["x_percent"], vw)
+            abs_y = _normalize_vision_coord(item["y_percent"], vh)
+        except Exception:
+            continue
+        seen_l1.add(title)
+        l1_buttons.append({"text": title, "abs_x": abs_x, "abs_y": abs_y})
+
+    l1_buttons.sort(key=lambda b: b["abs_x"])
+    logger.info(
+        f"👀 [VisionMenuScanner] 识别到 {len(l1_buttons)} 个顶栏一级菜单: "
+        + " / ".join(f"{b['text']}({b['abs_x']},{b['abs_y']})" for b in l1_buttons)
+    )
+
+    entries: List[MenuEntry] = []
+    seen_pairs = set()
+
+    # 3. 逐个平滑悬停一级菜单，双图对比识别新弹出的二级下拉菜单
+    for btn in l1_buttons:
+        l1 = btn["text"]
+        # 先短暂归位中立区，确保前一个下拉完全收起并触发一次干净的新 Hover 事件
+        try:
+            driver.hover(neutral_x, neutral_y, delay_after=0.35)
+        except Exception:
+            pass
+
+        driver.hover(btn["abs_x"], btn["abs_y"], delay_after=hover_delay)
+        hover_b64 = _safe_screenshot_b64()
+
+        sub_items: List[str] = []
+        try:
+            l2_resp = vision_agent._call_llm(
+                system_prompt=_VISION_L2_SYSTEM_PROMPT,
+                user_prompt=(
+                    f"图 1 是悬停前基线画面，图 2 是鼠标悬停在一级菜单【{l1}】"
+                    f"（位置约 x={btn['abs_x']}/{vw}, y={btn['abs_y']}/{vh}）后的画面。"
+                    f"请对比图 2 与图 1，提取【{l1}】下方新弹出的全部二级下拉菜单名称。"
+                ),
+                base64_images=[base_b64, hover_b64],
+            )
+            if isinstance(l2_resp, dict) and l2_resp.get("has_dropdown") is not False:
+                raw_subs = l2_resp.get("submenus") or []
+                if isinstance(raw_subs, list):
+                    for s in raw_subs:
+                        s_txt = str(s or "").strip()
+                        if (
+                            s_txt
+                            and 2 <= len(s_txt) <= 24
+                            and s_txt != l1
+                            and s_txt not in seen_l1
+                            and not ignore_re.match(s_txt)
+                            and s_txt not in sub_items
+                        ):
+                            sub_items.append(s_txt)
+        except Exception as e_l2:
+            logger.warning(f"⚠️ [VisionMenuScanner] 识别一级菜单【{l1}】二级下拉异常: {e_l2}")
+
+        if sub_items:
+            logger.info(f"  📂 [{l1}] 展开二级菜单 ({len(sub_items)}项): {', '.join(sub_items)}")
+            for l2 in sub_items:
+                if (l1, l2) in seen_pairs:
+                    continue
+                seen_pairs.add((l1, l2))
+                entries.append(
+                    MenuEntry(
+                        l1=l1,
+                        l2=l2,
+                        case_name=_to_case_name({}, l1, l2),
+                        side="顶部导航",
+                        has_dropdown=True,
+                    )
+                )
+        else:
+            logger.info(f"  📄 [{l1}] 无下拉子菜单（直达一级页面）")
+            if (l1, l1) not in seen_pairs:
+                seen_pairs.add((l1, l1))
+                entries.append(
+                    MenuEntry(
+                        l1=l1,
+                        l2=l1,
+                        case_name=_to_case_name({}, l1, l1),
+                        side="顶部导航",
+                        has_dropdown=False,
+                    )
+                )
+
+    # 扫描结束后将鼠标移回中立区，收起最后一个下拉菜单
+    try:
+        driver.hover(neutral_x, neutral_y, delay_after=0.3)
+    except Exception:
+        pass
+
+    return entries, f"实机纯视觉悬停扫描 (Engine C, app={app_key})"
+
+
+def _refresh_settings_for_app(app_key: str) -> None:
+    """将全局 settings 单例切换为目标应用上下文"""
     os.environ["ACTIVE_APP"] = app_key
-    # 刷新全局 settings 单例以匹配目标应用
     refreshed = Settings()
     for k, v in refreshed.__dict__.items():
         setattr(settings, k, v)
+
+
+def scan_menus_vision(app_key: str, start_delay: Optional[float] = None, hover_delay: float = 1.2) -> Tuple[List[MenuEntry], str]:
+    """引擎 C 独立入口：启动目标客户端并直接通过纯视觉悬停扫描完整一级/二级菜单"""
+    _refresh_settings_for_app(app_key)
+    wait_sec = float(start_delay if start_delay is not None else getattr(settings, "start_delay", 15.0))
+    from core.browser import ElectronDriver
+
+    driver = ElectronDriver()
+    try:
+        driver.start()
+        driver.wait(wait_sec)
+        return _scan_menus_vision_with_driver(driver, app_key=app_key, hover_delay=hover_delay)
+    finally:
+        driver.close()
+
+
+def scan_menus_live(
+    app_key: str,
+    start_delay: Optional[float] = None,
+    allow_vision_fallback: bool = True,
+) -> Tuple[List[MenuEntry], str]:
+    """
+    引擎 B：直接启动目标客户端并通过 CDP DOM 探针逐项悬停顶栏一级菜单，
+    采集全部真实可见的二级下拉菜单。
+    若 DOM 未识别到任何顶栏菜单（如纯 UE5 像素流 / Canvas 应用）且 allow_vision_fallback=True，
+    则在同一个客户端会话内无缝降级至引擎 C（纯视觉悬停扫描），避免二次重启。
+    """
+    _refresh_settings_for_app(app_key)
+    wait_sec = float(start_delay if start_delay is not None else getattr(settings, "start_delay", 15.0))
 
     from core.browser import ElectronDriver
 
     driver = ElectronDriver()
     entries: List[MenuEntry] = []
     seen_pairs = set()
+    source_desc = f"实机 CDP DOM 悬停扫描 (app={app_key})"
 
     js_find_top_nav = """
     () => {
@@ -527,7 +761,7 @@ def scan_menus_live(app_key: str, start_delay: float = 12.0) -> Tuple[List[MenuE
 
     try:
         page = driver.start()
-        driver.wait(start_delay)
+        driver.wait(wait_sec)
         frames = getattr(page, "frames", None) or [page.main_frame]
 
         nav_buttons_with_frame = []
@@ -589,21 +823,28 @@ def scan_menus_live(app_key: str, start_delay: float = 12.0) -> Tuple[List[MenuE
                             has_dropdown=False,
                         )
                     )
+        if not entries and allow_vision_fallback:
+            logger.info(f"ℹ️ CDP DOM 未识别到顶栏菜单 (app={app_key})，在同一会话内自动降级至引擎 C（纯视觉悬停扫描）...")
+            entries, source_desc = _scan_menus_vision_with_driver(driver, app_key=app_key)
     finally:
         driver.close()
 
-    return entries, f"实机 CDP DOM 悬停扫描 (app={app_key})"
+    return entries, source_desc
 
 
 def scan_menus(app_key: str, mode: str = "auto") -> Tuple[List[MenuEntry], str]:
-    """统一入口：auto 模式下优先静态极速解析，未命中再回退实机 CDP 扫描"""
+    """统一入口：auto 模式下按 引擎 A(静态前端包) -> 引擎 B(CDP DOM) -> 引擎 C(纯视觉悬停) 自动降级"""
     mode = (mode or "auto").strip().lower()
+    if mode == "vision":
+        return scan_menus_vision(app_key)
+    if mode == "live":
+        return scan_menus_live(app_key, allow_vision_fallback=False)
     if mode in ("auto", "static"):
         entries, msg = scan_menus_static(app_key)
         if entries or mode == "static":
             return entries, msg
-        logger.info(f"ℹ️ {msg}，自动切换至引擎 B（实机 CDP 悬停扫描）...")
-    return scan_menus_live(app_key)
+        logger.info(f"ℹ️ {msg}，自动切换至引擎 B/C（实机悬停扫描，DOM 不可用时自动降级纯视觉）...")
+    return scan_menus_live(app_key, allow_vision_fallback=True)
 
 
 # =============================================================================
@@ -679,10 +920,10 @@ def update_explore_rules_doc(app_key: str, entries: List[MenuEntry], dry_run: bo
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    parser = argparse.ArgumentParser(description="离线全量菜单自动扫描与规则文档同步工具 (零 AI / 零网络)")
-    parser.add_argument("--app", type=str, help="指定应用代号 (如 honglin, yulinxi, zhaiwan)")
+    parser = argparse.ArgumentParser(description="全量菜单自动扫描与规则文档同步工具 (静态前端包 / CDP DOM / 纯视觉悬停三擎自适应)")
+    parser.add_argument("--app", type=str, help="指定应用代号 (如 honglin, yulinxi, zhaiwan, longmang)")
     parser.add_argument("--all", action="store_true", help="批量扫描 config.yaml 中全部应用")
-    parser.add_argument("--mode", choices=["auto", "static", "live"], default="auto", help="扫描引擎模式 (默认 auto: 静态优先)")
+    parser.add_argument("--mode", choices=["auto", "static", "live", "vision"], default="auto", help="扫描引擎模式 (默认 auto: 静态 -> DOM -> 纯视觉)")
     parser.add_argument("--write", action="store_true", help="将扫描结果写入 docs/explore_rules_<app>.md")
     parser.add_argument("--json", action="store_true", help="以 JSON 格式输出结果")
     args = parser.parse_args()

@@ -182,3 +182,65 @@ def test_longmang_standard_config_and_adapter():
     adapter.snapshot_crash_baseline(app_name="longmang", app_cfg=cfg)
     diag = adapter.harvest_crash_diagnostics(app_name="longmang")
     assert diag["has_fatal_crash"] is False
+
+
+def test_vision_menu_scanner_engine_c_and_markdown_sync():
+    from utils.menu_scanner import (
+        _normalize_vision_coord,
+        _scan_menus_vision_with_driver,
+        format_menu_markdown_section,
+    )
+
+    assert _normalize_vision_coord(0.5, 2560) == 1280
+    assert _normalize_vision_coord(50, 2560) == 1280
+    assert _normalize_vision_coord(500, 2560) == 1280
+
+    class _DummyDriver:
+        def __init__(self):
+            self.hovers = []
+            self._shot_idx = 0
+
+        def get_viewport_info(self):
+            return {"width": 2560, "height": 1440}
+
+        def hover(self, x, y, delay_after=0.3):
+            self.hovers.append((x, y))
+
+        def capture_screenshot_base64(self):
+            self._shot_idx += 1
+            return f"b64_img_{self._shot_idx}"
+
+    class _DummyVision:
+        def _call_llm(self, system_prompt="", user_prompt="", base64_image=None, base64_images=None):
+            if base64_image is not None:
+                return {
+                    "menus": [
+                        {"title": "安全管理", "x_percent": 0.44, "y_percent": 0.055},
+                        {"title": "首页", "x_percent": 0.36, "y_percent": 0.055},
+                        {"title": "退出", "x_percent": 0.96, "y_percent": 0.055},
+                    ]
+                }
+            if "【首页】" in user_prompt:
+                return {"has_dropdown": False, "submenus": []}
+            if "【安全管理】" in user_prompt:
+                return {"has_dropdown": True, "submenus": ["人员定位", "安全监测", "安全管理"]}
+            return {"has_dropdown": False, "submenus": []}
+
+    driver = _DummyDriver()
+    entries, src = _scan_menus_vision_with_driver(
+        driver=driver,
+        app_key="longmang",
+        hover_delay=0.0,
+        vision_agent=_DummyVision(),
+    )
+    assert "Engine C" in src
+    # “退出”应被过滤，“首页”排在“安全管理”之前（按 x 升序），且重名一级项不重复录入为二级项
+    assert [(e.l1, e.l2, e.has_dropdown) for e in entries] == [
+        ("首页", "首页", False),
+        ("安全管理", "人员定位", True),
+        ("安全管理", "安全监测", True),
+    ]
+    md = format_menu_markdown_section("longmang", entries)
+    assert "### 二、全量菜单结构与导航映射表" in md
+    assert "| **2** | **安全管理** | 人员定位 |" in md
+
