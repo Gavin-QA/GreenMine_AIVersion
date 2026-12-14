@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, BackgroundTasks, Path as FastPath
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, BackgroundTasks, UploadFile, Path as FastPath
 from sqlalchemy.orm import Session
 
 from ..database import get_db, SessionLocal
@@ -25,6 +25,10 @@ from ..schemas import (
     BugDeleteResponse,
     BugMergeRequest,
     BugMergeResponse,
+    BugAdhocAnalyzeRequest,
+    BugAdhocAnalyzeResponse,
+    BugAdhocSaveRequest,
+    CrashFileParseResponse,
     ZentaoSubmitRequest,
     ZentaoSyncResponse,
     BatchZentaoSyncRequest,
@@ -213,6 +217,243 @@ async def merge_bugs_api(req: BugMergeRequest):
         "affected_modules": result.get("affected_modules", []),
         "status": result.get("status", "激活"),
     }
+
+
+def _next_adhoc_bug_id(app_name: str, db: Session) -> str:
+    """生成全局唯一的今日顺延缺陷编号 (BUG-YYYYMMDD-NNN)"""
+    import re
+    from utils.paths import GLOBAL_BUGS_DIR
+
+    today_compact = datetime.datetime.now().strftime("%Y%m%d")
+    prefix = f"BUG-{today_compact}-"
+    max_seq = 0
+
+    def _scan_seq(bid: Optional[str]):
+        nonlocal max_seq
+        if not bid or not str(bid).startswith(prefix):
+            return
+        m = re.search(r"-(\d+)$", str(bid))
+        if m:
+            max_seq = max(max_seq, int(m.group(1)))
+
+    for (bid,) in db.query(BugRecord.id).filter(BugRecord.id.like(f"{prefix}%")).all():
+        _scan_seq(bid)
+
+    g_file = GLOBAL_BUGS_DIR / f"global_bugs_{app_name}.json"
+    if g_file.exists():
+        try:
+            items = json.loads(g_file.read_text(encoding="utf-8"))
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict):
+                        _scan_seq(item.get("id"))
+        except Exception:
+            pass
+
+    return f"{prefix}{max_seq + 1:03d}"
+
+
+@router.post(
+    "/api/bugs/parse_crash_file",
+    response_model=CrashFileParseResponse,
+    tags=["3. 缺陷治理与禅道同步"],
+    summary="解析上传的 UE 崩溃文件 (CrashContext.runtime-xml / *.log)",
+    description="提取崩溃类型、核心报错、调用栈前段或日志致命关键字，输出可直接送入 AI 缺陷分析的结构化摘要。",
+)
+async def parse_crash_file_api(file: UploadFile = File(...)):
+    """解析上传的 UE 崩溃上下文 XML 或日志文件"""
+    from utils.ue_crash_harvester import UECrashHarvester
+
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    if len(raw_bytes) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="单文件最大支持 15MB，请截取关键日志片段后重试")
+
+    parsed = UECrashHarvester.parse_uploaded_crash_file(
+        filename=file.filename or "crash_file.log",
+        content_bytes=raw_bytes,
+    )
+    return parsed
+
+
+@router.post(
+    "/api/bugs/analyze_adhoc",
+    response_model=BugAdhocAnalyzeResponse,
+    tags=["3. 缺陷治理与禅道同步"],
+    summary="在线临时 AI 缺陷根因分析（不自动入库）",
+    description="复用研发级 AI 缺陷诊断引擎，对人工填写的标题、步骤、日志堆栈、崩溃摘要及现场截图进行即时研判。",
+)
+def analyze_adhoc_bug_api(payload: BugAdhocAnalyzeRequest):
+    """在线临时触发 AI 缺陷初诊，不写入数据库或缺陷库"""
+    if not any([
+        (payload.title or "").strip(),
+        (payload.step or "").strip(),
+        (payload.actual_error or "").strip(),
+        (payload.screenshot_base64 or "").strip(),
+    ]):
+        raise HTTPException(status_code=400, detail="请至少填写标题、报错日志或上传一张现场截图")
+
+    from core.vision.agent import VisionAgent
+    from utils.bug_analysis_expert import analyze_bug_expertly
+    from utils.zentao_sync import resolve_bug_assignee
+    from config.settings import settings
+
+    try:
+        agent = VisionAgent()
+        analysis_model = getattr(settings, "llm_bug_analysis_model", None) or agent.model
+        bug_dict = {
+            "id": "ADHOC-PREVIEW",
+            "title": (payload.title or "").strip() or "现场临时排查缺陷",
+            "step": (payload.step or "").strip() or "人工现场复现",
+            "actual": (payload.actual_error or "").strip() or "请结合现场截图研判",
+            "ui_path": (payload.ui_path or "").strip() or "现场手工录入",
+            "app": payload.app_name or getattr(settings, "active_app", "zhaiwan"),
+            "occurrences": 1,
+        }
+        formatted_notes, res_dict = analyze_bug_expertly(
+            agent=agent,
+            model=analysis_model,
+            bug=bug_dict,
+            app_key=bug_dict["app"],
+            screenshot_base64=payload.screenshot_base64,
+        )
+
+        category = str(res_dict.get("category") or "技术定性待定").strip()
+        root_cause = str(res_dict.get("root_cause") or res_dict.get("root_cause_analysis") or res_dict.get("summary") or "暂无").strip()
+        fix_action = str(res_dict.get("fix_action") or res_dict.get("solution_patch") or "请结合案发堆栈与截图定位处理").strip()
+        recommended_assignee = str(res_dict.get("recommended_assignee") or "陈贻雄 (前端)").strip()
+
+        resolved_assignee = recommended_assignee
+        try:
+            temp_bug = {
+                "title": bug_dict["title"],
+                "step": bug_dict["step"],
+                "actual": bug_dict["actual"],
+                "analysis_notes": formatted_notes,
+            }
+            resolved, _, _ = resolve_bug_assignee(temp_bug)
+            if resolved:
+                resolved_assignee = resolved
+        except Exception:
+            pass
+
+        return BugAdhocAnalyzeResponse(
+            app_name=bug_dict["app"],
+            model_used=analysis_model,
+            category=category,
+            root_cause=root_cause,
+            fix_action=fix_action,
+            recommended_assignee=recommended_assignee,
+            resolved_assignee=resolved_assignee,
+            analysis_notes=formatted_notes,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"临时 AI 缺陷分析异常: {e}")
+        raise HTTPException(status_code=500, detail=f"AI 缺陷分析失败: {str(e)}")
+
+
+@router.post(
+    "/api/bugs/adhoc_save",
+    response_model=BugResponse,
+    tags=["3. 缺陷治理与禅道同步"],
+    summary="将临时 AI 分析结果保存入全局缺陷库",
+    description="创建一条标准缺陷资产（同步落库 SQLite 与 global_bugs_<app>.json），保存后可在缺陷治理中枢查看并一键提禅道。",
+)
+def save_adhoc_bug_api(
+    payload: BugAdhocSaveRequest,
+    db: Session = Depends(get_db),
+):
+    """将临时分析结果持久化保存为正式缺陷记录"""
+    from utils.bug_db_sync import save_bug_to_db, base64_to_image
+    from utils.bug_enricher import normalize_severity_label
+    from utils.paths import GLOBAL_BUGS_DIR, get_run_dir
+
+    app_name = (payload.app_name or "zhaiwan").strip()
+    now_dt = datetime.datetime.now()
+    now_date = now_dt.strftime("%Y-%m-%d")
+    run_id = f"adhoc_{now_dt.strftime('%Y%m%d')}"
+    bug_id = _next_adhoc_bug_id(app_name, db)
+    severity = normalize_severity_label(payload.severity or "Medium")
+
+    # 保存可选现场截图到对应应用的 adhoc 运行目录
+    screenshot_rel = None
+    if payload.screenshot_base64 and payload.screenshot_base64.strip():
+        try:
+            bugs_dir = get_run_dir(run_id, app=app_name) / "bugs"
+            bugs_dir.mkdir(parents=True, exist_ok=True)
+            img_path = bugs_dir / f"{bug_id}.png"
+            if base64_to_image(payload.screenshot_base64, img_path):
+                screenshot_rel = str(img_path).replace("\\", "/")
+        except Exception as e_img:
+            logger.warning(f"保存临时分析截图失败 (继续入库): {e_img}")
+
+    clean_assignee = (payload.assignee or "Unassigned").strip()
+    if "(" in clean_assignee:
+        clean_assignee = clean_assignee.split("(", 1)[0].strip() or "Unassigned"
+    if "（" in clean_assignee:
+        clean_assignee = clean_assignee.split("（", 1)[0].strip() or "Unassigned"
+
+    ui_path = (payload.ui_path or "").strip() or "现场手工录入"
+    step_text = (payload.step or "").strip() or "人工现场复现"
+    actual_text = (payload.actual_error or "").strip() or "人工现场上报"
+
+    record_dict = {
+        "id": bug_id,
+        "run_id": run_id,
+        "app": app_name,
+        "title": payload.title.strip(),
+        "severity": severity,
+        "status": "激活",
+        "assignee": clean_assignee,
+        "ui_path": ui_path,
+        "target_element": "现场手工上报",
+        "step": step_text,
+        "action_type": "manual_adhoc",
+        "tags": ["人工分析", app_name],
+        "actual": actual_text,
+        "actual_error": actual_text,
+        "analysis_notes": (payload.analysis_notes or "").strip(),
+        "remark": (payload.remark or "").strip() or None,
+        "screenshot": screenshot_rel,
+        "occurrences": 1,
+        "date": now_date,
+        "last_seen": now_date,
+        "affected_modules": [ui_path] if ui_path else [],
+        "details": {
+            "step": step_text,
+            "expected": "系统运行正常、无报错或崩溃",
+            "actual": actual_text,
+        },
+    }
+
+    saved_id = save_bug_to_db(record_dict)
+    if not saved_id:
+        raise HTTPException(status_code=500, detail="缺陷写入数据库失败")
+
+    # 同步追加到该应用的 global_bugs_<app>.json 保持双写一致
+    try:
+        GLOBAL_BUGS_DIR.mkdir(parents=True, exist_ok=True)
+        g_file = GLOBAL_BUGS_DIR / f"global_bugs_{app_name}.json"
+        existing = []
+        if g_file.exists():
+            try:
+                loaded = json.loads(g_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, list):
+                    existing = loaded
+            except Exception:
+                existing = []
+        existing.append(record_dict)
+        g_file.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as e_json:
+        logger.warning(f"同步写入 global_bugs_{app_name}.json 跳过 (数据库已保全): {e_json}")
+
+    bug_row = db.query(BugRecord).filter(BugRecord.id == bug_id).first()
+    if not bug_row:
+        raise HTTPException(status_code=500, detail="缺陷已写入但回读失败")
+    return bug_row
 
 
 @router.get(

@@ -100,6 +100,16 @@
           <span v-show="!sidebarCollapsed" class="nav-label">缺陷治理中枢</span>
         </li>
 
+        <li class="nav-item" :class="{ active: currentTab === 'bug_analyze' }" @click="currentTab = 'bug_analyze'" title="AI 缺陷分析">
+          <svg class="nav-svg" viewBox="0 0 24 24">
+            <circle cx="11" cy="11" r="7" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            <path d="M11 8v6" />
+            <path d="M8 11h6" />
+          </svg>
+          <span v-show="!sidebarCollapsed" class="nav-label">AI 缺陷分析</span>
+        </li>
+
         <li class="nav-group">
           <div
             class="nav-item"
@@ -187,6 +197,11 @@
             <span class="crumb-sep">/</span>
             <span class="crumb-cur">缺陷治理中枢</span>
           </template>
+          <template v-else-if="currentTab === 'bug_analyze'">
+            <span class="crumb-root">治理与系统</span>
+            <span class="crumb-sep">/</span>
+            <span class="crumb-cur">AI 缺陷分析</span>
+          </template>
           <template v-else-if="currentTab === 'settings'">
             <span class="crumb-root">治理与系统</span>
             <span class="crumb-sep">/</span>
@@ -222,6 +237,7 @@
         <MonitorView />
         <TasksAssetsView />
         <BugsHubView />
+        <BugAnalyzeView />
         <SystemConfigView />
       </div>
     </main>
@@ -236,6 +252,7 @@ import DashboardView from './views/DashboardView.vue'
 import MonitorView from './views/MonitorView.vue'
 import TasksAssetsView from './views/TasksAssetsView.vue'
 import BugsHubView from './views/BugsHubView.vue'
+import BugAnalyzeView from './views/BugAnalyzeView.vue'
 import SystemConfigView from './views/SystemConfigView.vue'
 import GlobalModals from './components/GlobalModals.vue'
 
@@ -245,6 +262,7 @@ export default {
     MonitorView,
     TasksAssetsView,
     BugsHubView,
+    BugAnalyzeView,
     SystemConfigView,
     GlobalModals,
   },

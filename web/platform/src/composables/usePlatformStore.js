@@ -9,7 +9,7 @@ export function usePlatformStore() {
     const ASSETS_SUBTAB_KEY = 'vision_platform_assets_subtab';
     const SETTINGS_SUBTAB_KEY = 'vision_platform_settings_subtab';
 
-    const validTabs = ['dashboard', 'monitor', 'tasks', 'bugs', 'settings'];
+    const validTabs = ['dashboard', 'monitor', 'tasks', 'bugs', 'bug_analyze', 'settings'];
     const savedTab = localStorage.getItem(TAB_STORAGE_KEY);
     const currentTab = ref(validTabs.includes(savedTab) ? savedTab : 'dashboard'); // dashboard, tasks, monitor, bugs, settings
 

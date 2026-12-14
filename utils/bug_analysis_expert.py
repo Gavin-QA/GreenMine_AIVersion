@@ -159,7 +159,8 @@ def analyze_bug_expertly(
     model: str,
     bug: Dict[str, Any],
     crash_image_path: Optional[str] = None,
-    app_key: Optional[str] = None
+    app_key: Optional[str] = None,
+    screenshot_base64: Optional[str] = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """
     统一执行专家级 AI 缺陷根因深度诊断，返回格式化 Markdown 文本及结构化字典
@@ -167,14 +168,15 @@ def analyze_bug_expertly(
     env_ctx = get_runtime_environment_context(app_key or bug.get("app"))
     system_prompt, user_prompt = build_expert_analysis_prompt(bug, env_ctx)
 
-    base64_img = None
-    target_img = crash_image_path or bug.get("screenshot") or bug.get("crash_screenshot")
-    if target_img and Path(target_img).exists():
-        try:
-            with open(target_img, "rb") as f:
-                base64_img = base64.b64encode(f.read()).decode("utf-8")
-        except Exception as ie:
-            logger.debug(f"读取缺陷截图 base64 失败 (降级为纯文本分析): {ie}")
+    base64_img = screenshot_base64 or None
+    if not base64_img:
+        target_img = crash_image_path or bug.get("screenshot") or bug.get("crash_screenshot")
+        if target_img and Path(target_img).exists():
+            try:
+                with open(target_img, "rb") as f:
+                    base64_img = base64.b64encode(f.read()).decode("utf-8")
+            except Exception as ie:
+                logger.debug(f"读取缺陷截图 base64 失败 (降级为纯文本分析): {ie}")
 
     result = agent._call_llm(
         system_prompt=system_prompt,

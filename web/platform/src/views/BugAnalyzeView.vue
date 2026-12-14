@@ -1,0 +1,1037 @@
+<template>
+  <div v-show="currentTab === 'bug_analyze'" class="bug-analyze-page">
+    <!-- 顶部说明条 -->
+    <div class="ba-banner">
+      <div class="ba-banner-left">
+        <span class="ba-badge-temp">在线初诊</span>
+        <span class="ba-banner-title">AI 缺陷分析工作台</span>
+        <span class="ba-banner-desc">复用平台研发级诊断引擎，支持报错日志、现场截图（可直接 Ctrl+V 粘贴）及 UE 崩溃文件（CrashContext.runtime-xml / *.log）。默认不入库，确认有价值后可一键保存至缺陷治理中枢。</span>
+      </div>
+    </div>
+
+    <div class="ba-grid">
+      <!-- 左侧：输入区 -->
+      <section class="ba-card ba-left">
+        <div class="ba-card-header">
+          <div class="ba-card-title">1. 问题现场与报错输入</div>
+          <button type="button" class="btn btn-secondary ba-btn-xs" @click="resetForm" :disabled="analyzing || parsingCrash">
+            清空表单
+          </button>
+        </div>
+
+        <div class="ba-form-row ba-row-2">
+          <div class="ba-field">
+            <label class="ba-label">所属项目</label>
+            <select v-model="form.app_name" class="ba-input">
+              <option v-for="app in appList" :key="app.key" :value="app.key">
+                {{ app.name || app.short_name || app.key }}
+              </option>
+              <option v-if="!appList.length" value="zhaiwan">默认项目</option>
+            </select>
+          </div>
+          <div class="ba-field">
+            <label class="ba-label">页面路径 / 模块（选填）</label>
+            <input
+              v-model="form.ui_path"
+              type="text"
+              class="ba-input"
+              placeholder="如：生产管理 > 智能选矿 或 首页 > 实时矿山"
+            />
+          </div>
+        </div>
+
+        <div class="ba-field">
+          <label class="ba-label">问题标题</label>
+          <input
+            v-model="form.title"
+            type="text"
+            class="ba-input"
+            placeholder="简述故障现象，如：切换至智能充填页面后 UE 闪退 / 列表接口 500 报错"
+          />
+        </div>
+
+        <div class="ba-field">
+          <label class="ba-label">复现步骤（选填）</label>
+          <textarea
+            v-model="form.step"
+            class="ba-textarea"
+            rows="2"
+            placeholder="如：1. 进入生产管理；2. 点击智能选矿；3. 连续切换 3 次后画面卡死并退出"
+          ></textarea>
+        </div>
+
+        <!-- UE 崩溃文件解析区 -->
+        <div class="ba-field">
+          <div class="ba-label-row">
+            <label class="ba-label">UE 崩溃文件自动提取（选填）</label>
+            <span class="ba-hint">支持 CrashContext.runtime-xml / *.log / *.txt</span>
+          </div>
+          <div
+            class="ba-dropzone ba-dropzone-compact"
+            :class="{ dragging: isDraggingCrash }"
+            @dragover.prevent="isDraggingCrash = true"
+            @dragleave.prevent="isDraggingCrash = false"
+            @drop.prevent="onCrashDrop"
+            @click="triggerCrashFilePick"
+          >
+            <input
+              ref="crashFileInput"
+              type="file"
+              accept=".xml,.runtime-xml,.log,.txt"
+              style="display: none;"
+              @change="onCrashFileSelected"
+            />
+            <div v-if="parsingCrash" class="ba-dropzone-text">正在解析崩溃文件...</div>
+            <div v-else class="ba-dropzone-text">
+              <span class="ba-link-accent">点击上传</span> 或拖拽 UE 崩溃文件到此处，自动提取报错与调用栈到下方日志框
+            </div>
+          </div>
+          <div v-if="crashParseInfo" class="ba-parse-summary">
+            <span class="ba-tag ba-tag-info">{{ crashParseInfo.filename }}</span>
+            <span v-if="crashParseInfo.crash_type" class="ba-tag ba-tag-danger">{{ crashParseInfo.crash_type }}</span>
+            <span v-if="crashParseInfo.callstack_top && crashParseInfo.callstack_top.length" class="ba-tag ba-tag-warn">
+              堆栈 {{ crashParseInfo.callstack_top.length }} 帧
+            </span>
+            <span v-if="crashParseInfo.fatal_hits && crashParseInfo.fatal_hits.length" class="ba-tag ba-tag-warn">
+              致命日志 {{ crashParseInfo.fatal_hits.length }} 条
+            </span>
+          </div>
+        </div>
+
+        <!-- 报错日志 / 堆栈 -->
+        <div class="ba-field">
+          <label class="ba-label">报错日志 / 堆栈 / 现象详情</label>
+          <textarea
+            v-model="form.actual_error"
+            class="ba-textarea ba-mono"
+            rows="6"
+            placeholder="粘贴控制台报错、接口响应异常、UE Callstack 或崩溃日志片段..."
+          ></textarea>
+        </div>
+
+        <!-- 现场截图上传 / 粘贴 -->
+        <div class="ba-field">
+          <div class="ba-label-row">
+            <label class="ba-label">现场截图（选填，支持多模态视觉分析）</label>
+            <span class="ba-hint">支持点击上传、拖拽或直接 Ctrl+V 粘贴截图</span>
+          </div>
+          <div
+            v-if="!form.screenshot_base64"
+            class="ba-dropzone"
+            :class="{ dragging: isDraggingImg }"
+            @dragover.prevent="isDraggingImg = true"
+            @dragleave.prevent="isDraggingImg = false"
+            @drop.prevent="onImageDrop"
+            @click="triggerImagePick"
+          >
+            <input
+              ref="imageFileInput"
+              type="file"
+              accept="image/*"
+              style="display: none;"
+              @change="onImageSelected"
+            />
+            <div class="ba-dropzone-text">
+              <span class="ba-link-accent">点击选择图片</span>、拖拽图片，或直接按 <kbd class="ba-kbd">Ctrl</kbd>+<kbd class="ba-kbd">V</kbd> 粘贴剪贴板截图
+            </div>
+          </div>
+          <div v-else class="ba-img-preview-box">
+            <img :src="form.screenshot_base64" alt="现场截图预览" class="ba-img-preview" />
+            <div class="ba-img-actions">
+              <span class="ba-img-meta">{{ screenshotName || '剪贴板截图' }}</span>
+              <button type="button" class="btn btn-secondary ba-btn-xs" @click="clearScreenshot">移除截图</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ba-submit-bar">
+          <button
+            type="button"
+            class="btn btn-primary ba-analyze-btn"
+            :disabled="analyzing || !canAnalyze"
+            @click="runAdhocAnalyze"
+          >
+            <span v-if="analyzing">AI 诊断研判中，请稍候...</span>
+            <span v-else>开始 AI 缺陷分析</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 右侧：诊断结果与可选入库 -->
+      <section class="ba-card ba-right">
+        <div class="ba-card-header">
+          <div class="ba-card-title">2. AI 诊断结论</div>
+          <div v-if="result" class="ba-result-header-actions">
+            <span class="ba-model-pill">{{ result.model_used }}</span>
+            <button type="button" class="btn btn-secondary ba-btn-xs" @click="copyMarkdown">
+              复制 Markdown
+            </button>
+          </div>
+        </div>
+
+        <!-- 空状态 -->
+        <div v-if="!result && !analyzing" class="ba-empty-state">
+          <div class="ba-empty-icon">AI</div>
+          <div class="ba-empty-title">等待输入故障现场</div>
+          <div class="ba-empty-desc">
+            在左侧填写问题标题、报错日志，或直接 Ctrl+V 粘贴报错截图、上传 UE 崩溃文件，点击「开始 AI 缺陷分析」即可生成研发级根因定性、修复建议与指派建议。
+          </div>
+        </div>
+
+        <!-- 分析中 -->
+        <div v-else-if="analyzing" class="ba-loading-state">
+          <div class="ba-spinner"></div>
+          <div class="ba-empty-title">AI 研发专家正在分析现场凭证...</div>
+          <div class="ba-empty-desc">正在结合报错堆栈、视觉截图与项目上下文定位根因，通常需要 5 ~ 15 秒。</div>
+        </div>
+
+        <!-- 诊断结果展示 -->
+        <div v-else class="ba-result-body">
+          <div class="ba-diag-cards">
+            <div class="ba-diag-card ba-diag-category">
+              <div class="ba-diag-label">问题定性</div>
+              <div class="ba-diag-value">{{ result.category }}</div>
+            </div>
+
+            <div class="ba-diag-card">
+              <div class="ba-diag-label">直接根因</div>
+              <div class="ba-diag-value ba-pre-wrap">{{ result.root_cause }}</div>
+            </div>
+
+            <div class="ba-diag-card">
+              <div class="ba-diag-label">修复建议</div>
+              <div class="ba-diag-value ba-pre-wrap">{{ result.fix_action }}</div>
+            </div>
+
+            <div class="ba-diag-card ba-diag-assignee">
+              <div class="ba-diag-label">建议指派</div>
+              <div class="ba-diag-value">
+                <span>{{ result.recommended_assignee }}</span>
+                <span v-if="result.resolved_assignee && result.resolved_assignee !== result.recommended_assignee" class="ba-resolved-tag">
+                  匹配责任人：{{ result.resolved_assignee }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 原始 Markdown 折叠预览 -->
+          <details class="ba-raw-details">
+            <summary>查看原始 Markdown 诊断全文</summary>
+            <pre class="ba-raw-md">{{ result.analysis_notes }}</pre>
+          </details>
+
+          <!-- 可选入库区 -->
+          <div class="ba-save-panel">
+            <div class="ba-save-title">保存至平台缺陷库（可选）</div>
+            <div class="ba-save-desc">默认不入库；如需归档追踪或推送至禅道，可补充严重度与责任人后一键保存。</div>
+
+            <div class="ba-form-row ba-row-3">
+              <div class="ba-field">
+                <label class="ba-label">严重程度</label>
+                <select v-model="saveForm.severity" class="ba-input">
+                  <option value="High">High（严重 / 阻塞）</option>
+                  <option value="Medium">Medium（一般）</option>
+                  <option value="Low">Low（轻微）</option>
+                </select>
+              </div>
+              <div class="ba-field">
+                <label class="ba-label">指派责任人</label>
+                <input v-model="saveForm.assignee" type="text" class="ba-input" placeholder="如：陈贻雄" />
+              </div>
+              <div class="ba-field">
+                <label class="ba-label">补充备注（选填）</label>
+                <input v-model="saveForm.remark" type="text" class="ba-input" placeholder="如：现场复现 2 次" />
+              </div>
+            </div>
+
+            <div class="ba-save-actions">
+              <button
+                type="button"
+                class="btn btn-primary"
+                :disabled="saving || Boolean(savedBugId)"
+                @click="saveToBugHub"
+              >
+                <span v-if="saving">保存中...</span>
+                <span v-else-if="savedBugId">已保存：{{ savedBugId }}</span>
+                <span v-else>保存为正式缺陷</span>
+              </button>
+
+              <button
+                v-if="savedBugId"
+                type="button"
+                class="btn btn-secondary"
+                @click="goToBugsHub"
+              >
+                前往缺陷治理中枢查看
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>
+
+<script>
+import { inject, ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
+
+export default {
+  name: 'BugAnalyzeView',
+  setup() {
+    const store = inject('platformStore')
+    const { currentTab, options, showToast, fetchBugs } = store
+
+    const form = reactive({
+      app_name: '',
+      title: '',
+      ui_path: '',
+      step: '',
+      actual_error: '',
+      screenshot_base64: '',
+    })
+
+    const saveForm = reactive({
+      severity: 'Medium',
+      assignee: '',
+      remark: '',
+    })
+
+    const screenshotName = ref('')
+    const crashFileInput = ref(null)
+    const imageFileInput = ref(null)
+    const isDraggingCrash = ref(false)
+    const isDraggingImg = ref(false)
+    const parsingCrash = ref(false)
+    const crashParseInfo = ref(null)
+
+    const analyzing = ref(false)
+    const saving = ref(false)
+    const result = ref(null)
+    const savedBugId = ref('')
+
+    const appList = computed(() => (options && Array.isArray(options.apps) ? options.apps : []))
+
+    watch(
+      appList,
+      (apps) => {
+        if (!form.app_name && apps.length > 0) {
+          form.app_name = apps[0].key
+        }
+      },
+      { immediate: true }
+    )
+
+    const canAnalyze = computed(() => {
+      return Boolean(
+        form.title.trim() ||
+        form.step.trim() ||
+        form.actual_error.trim() ||
+        form.screenshot_base64.trim()
+      )
+    })
+
+    function resetForm() {
+      form.title = ''
+      form.ui_path = ''
+      form.step = ''
+      form.actual_error = ''
+      form.screenshot_base64 = ''
+      screenshotName.value = ''
+      crashParseInfo.value = null
+      result.value = null
+      savedBugId.value = ''
+      saveForm.severity = 'Medium'
+      saveForm.assignee = ''
+      saveForm.remark = ''
+    }
+
+    function triggerCrashFilePick() {
+      if (crashFileInput.value) {
+        crashFileInput.value.value = ''
+        crashFileInput.value.click()
+      }
+    }
+
+    function onCrashFileSelected(e) {
+      const file = e.target.files && e.target.files[0]
+      if (file) uploadAndParseCrashFile(file)
+    }
+
+    function onCrashDrop(e) {
+      isDraggingCrash.value = false
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]
+      if (file) uploadAndParseCrashFile(file)
+    }
+
+    async function uploadAndParseCrashFile(file) {
+      parsingCrash.value = true
+      try {
+        const fd = new FormData()
+        fd.append('file', file)
+        const resp = await fetch('/api/bugs/parse_crash_file', {
+          method: 'POST',
+          body: fd,
+        })
+        const data = await resp.json()
+        if (!resp.ok) {
+          throw new Error(data.detail || `解析失败 (${resp.status})`)
+        }
+        crashParseInfo.value = data
+        const summary = (data.summary_text || '').trim()
+        if (summary) {
+          form.actual_error = form.actual_error.trim()
+            ? `${form.actual_error.trim()}\n\n${summary}`
+            : summary
+        }
+        if (!form.title.trim()) {
+          const hint = data.crash_type || data.error_message || data.filename
+          if (hint) {
+            form.title = `UE 崩溃排查：${String(hint).slice(0, 60)}`
+          }
+        }
+        showToast('崩溃文件解析完成', `已从 ${data.filename} 提取核心报错信息`, 'success', 4000)
+      } catch (err) {
+        showToast('解析失败', err.message || String(err), 'error', 5000)
+      } finally {
+        parsingCrash.value = false
+      }
+    }
+
+    function triggerImagePick() {
+      if (imageFileInput.value) {
+        imageFileInput.value.value = ''
+        imageFileInput.value.click()
+      }
+    }
+
+    function onImageSelected(e) {
+      const file = e.target.files && e.target.files[0]
+      if (file) readImageFile(file)
+    }
+
+    function onImageDrop(e) {
+      isDraggingImg.value = false
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]
+      if (file && file.type.startsWith('image/')) {
+        readImageFile(file)
+      }
+    }
+
+    function readImageFile(file) {
+      if (file.size > 10 * 1024 * 1024) {
+        showToast('图片过大', '请上传 10MB 以内的截图', 'warning', 4000)
+        return
+      }
+      const reader = new FileReader()
+      reader.onload = () => {
+        form.screenshot_base64 = String(reader.result || '')
+        screenshotName.value = file.name || '剪贴板截图'
+      }
+      reader.readAsDataURL(file)
+    }
+
+    function clearScreenshot() {
+      form.screenshot_base64 = ''
+      screenshotName.value = ''
+    }
+
+    function handleGlobalPaste(e) {
+      if (currentTab.value !== 'bug_analyze') return
+      const items = e.clipboardData && e.clipboardData.items
+      if (!items) return
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i]
+        if (item.type && item.type.startsWith('image/')) {
+          const file = item.getAsFile()
+          if (file) {
+            readImageFile(file)
+            showToast('已粘贴截图', '现场截图已加载，分析时将一并送入视觉模型', 'info', 3000)
+            break
+          }
+        }
+      }
+    }
+
+    onMounted(() => {
+      window.addEventListener('paste', handleGlobalPaste)
+    })
+    onUnmounted(() => {
+      window.removeEventListener('paste', handleGlobalPaste)
+    })
+
+    async function runAdhocAnalyze() {
+      if (!canAnalyze.value || analyzing.value) return
+      analyzing.value = true
+      savedBugId.value = ''
+      try {
+        const resp = await fetch('/api/bugs/analyze_adhoc', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            app_name: form.app_name || 'zhaiwan',
+            title: form.title,
+            ui_path: form.ui_path,
+            step: form.step,
+            actual_error: form.actual_error,
+            screenshot_base64: form.screenshot_base64 || null,
+          }),
+        })
+        const data = await resp.json()
+        if (!resp.ok) {
+          throw new Error(data.detail || `分析接口报错 (${resp.status})`)
+        }
+        result.value = data
+        saveForm.assignee = data.resolved_assignee || data.recommended_assignee || ''
+        if ((data.category || '').includes('崩溃') || (data.category || '').includes('UE')) {
+          saveForm.severity = 'High'
+        } else {
+          saveForm.severity = 'Medium'
+        }
+        showToast('AI 诊断完成', `已由 ${data.model_used} 生成根因与修复建议`, 'success', 4000)
+      } catch (err) {
+        showToast('AI 分析失败', err.message || String(err), 'error', 6000)
+      } finally {
+        analyzing.value = false
+      }
+    }
+
+    async function copyMarkdown() {
+      if (!result.value || !result.value.analysis_notes) return
+      try {
+        await navigator.clipboard.writeText(result.value.analysis_notes)
+        showToast('已复制', 'Markdown 诊断内容已复制到剪贴板', 'success', 2500)
+      } catch (err) {
+        showToast('复制失败', '浏览器未授予剪贴板权限，请展开下方全文手动复制', 'warning', 4000)
+      }
+    }
+
+    async function saveToBugHub() {
+      if (!result.value || saving.value || savedBugId.value) return
+      saving.value = true
+      try {
+        const resp = await fetch('/api/bugs/adhoc_save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            app_name: form.app_name || result.value.app_name || 'zhaiwan',
+            title: form.title.trim() || '现场临时排查缺陷',
+            ui_path: form.ui_path.trim() || '现场手工录入',
+            step: form.step.trim() || '人工现场复现',
+            actual_error: form.actual_error.trim() || '人工现场上报',
+            severity: saveForm.severity || 'Medium',
+            assignee: saveForm.assignee || result.value.resolved_assignee || 'Unassigned',
+            analysis_notes: result.value.analysis_notes || '',
+            screenshot_base64: form.screenshot_base64 || null,
+            remark: saveForm.remark || '',
+          }),
+        })
+        const data = await resp.json()
+        if (!resp.ok) {
+          throw new Error(data.detail || `保存失败 (${resp.status})`)
+        }
+        savedBugId.value = data.id
+        showToast('已入库', `缺陷 ${data.id} 已保存至缺陷治理中枢`, 'success', 5000)
+        if (typeof fetchBugs === 'function') {
+          fetchBugs({ resetPage: true })
+        }
+      } catch (err) {
+        showToast('保存失败', err.message || String(err), 'error', 6000)
+      } finally {
+        saving.value = false
+      }
+    }
+
+    function goToBugsHub() {
+      currentTab.value = 'bugs'
+      if (typeof fetchBugs === 'function') {
+        fetchBugs({ resetPage: true })
+      }
+    }
+
+    return {
+      currentTab,
+      appList,
+      form,
+      saveForm,
+      screenshotName,
+      crashFileInput,
+      imageFileInput,
+      isDraggingCrash,
+      isDraggingImg,
+      parsingCrash,
+      crashParseInfo,
+      analyzing,
+      saving,
+      result,
+      savedBugId,
+      canAnalyze,
+      resetForm,
+      triggerCrashFilePick,
+      onCrashFileSelected,
+      onCrashDrop,
+      triggerImagePick,
+      onImageSelected,
+      onImageDrop,
+      clearScreenshot,
+      runAdhocAnalyze,
+      copyMarkdown,
+      saveToBugHub,
+      goToBugsHub,
+    }
+  },
+}
+</script>
+
+<style scoped>
+.bug-analyze-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 24px;
+}
+
+.ba-banner {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ba-banner-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ba-badge-temp {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.2);
+  color: var(--accent-cyan);
+  border: 1px solid rgba(129, 140, 248, 0.35);
+}
+
+.ba-banner-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.ba-banner-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ba-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1120px) {
+  .ba-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ba-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ba-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.ba-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.ba-form-row {
+  display: grid;
+  gap: 10px;
+}
+
+.ba-row-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ba-row-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 720px) {
+  .ba-row-2,
+  .ba-row-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ba-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ba-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ba-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.ba-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  opacity: 0.8;
+}
+
+.ba-input,
+.ba-textarea {
+  width: 100%;
+  background: rgba(10, 15, 28, 0.8);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-main);
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.ba-input:focus,
+.ba-textarea:focus {
+  border-color: var(--border-strong);
+}
+
+.ba-textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.ba-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.ba-dropzone {
+  border: 1px dashed rgba(129, 140, 248, 0.35);
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.45);
+  padding: 16px 12px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.ba-dropzone-compact {
+  padding: 10px 12px;
+}
+
+.ba-dropzone:hover,
+.ba-dropzone.dragging {
+  border-color: var(--accent-cyan);
+  background: rgba(99, 102, 241, 0.1);
+}
+
+.ba-dropzone-text {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ba-link-accent {
+  color: var(--accent-cyan);
+  font-weight: 600;
+}
+
+.ba-kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  font-size: 11px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-main);
+}
+
+.ba-parse-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.ba-tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.ba-tag-info {
+  background: rgba(99, 102, 241, 0.16);
+  color: var(--accent-cyan);
+}
+
+.ba-tag-danger {
+  background: rgba(244, 63, 94, 0.18);
+  color: #fda4af;
+}
+
+.ba-tag-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+.ba-img-preview-box {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px;
+  background: rgba(10, 15, 28, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ba-img-preview {
+  max-height: 200px;
+  width: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #05070c;
+}
+
+.ba-img-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ba-img-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ba-submit-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.ba-analyze-btn {
+  min-width: 168px;
+  justify-content: center;
+}
+
+.ba-btn-xs {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.ba-result-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ba-model-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.28);
+}
+
+.ba-empty-state,
+.ba-loading-state {
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 24px;
+}
+
+.ba-empty-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--accent-cyan);
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(129, 140, 248, 0.35);
+}
+
+.ba-empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.ba-empty-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  max-width: 400px;
+  line-height: 1.6;
+}
+
+.ba-spinner {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid rgba(129, 140, 248, 0.25);
+  border-top-color: var(--accent-cyan);
+  animation: ba-spin 0.85s linear infinite;
+}
+
+@keyframes ba-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ba-result-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ba-diag-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ba-diag-card {
+  background: rgba(15, 23, 42, 0.58);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ba-diag-category {
+  border-color: rgba(129, 140, 248, 0.32);
+}
+
+.ba-diag-assignee {
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+.ba-diag-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-cyan);
+  letter-spacing: 0.3px;
+}
+
+.ba-diag-value {
+  font-size: 13px;
+  color: var(--text-main);
+  line-height: 1.6;
+}
+
+.ba-pre-wrap {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ba-resolved-tag {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.ba-raw-details {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ba-raw-details summary {
+  cursor: pointer;
+  user-select: none;
+  padding: 4px 0;
+}
+
+.ba-raw-md {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(7, 9, 14, 0.8);
+  border: 1px solid var(--border-color);
+  color: #cbd5e1;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.ba-save-panel {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ba-save-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.ba-save-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ba-save-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+</style>

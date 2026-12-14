@@ -203,6 +203,55 @@ class BugListResponse(BaseModel):
     items: List[BugResponse] = Field(default_factory=list, description="当前页缺陷记录列表")
 
 
+class BugAdhocAnalyzeRequest(BaseModel):
+    """临时在线 AI 缺陷分析请求模型（支持人工输入 + 截图 + 崩溃日志）"""
+    app_name: str = Field(default="zhaiwan", description="所属矿山应用代号")
+    title: str = Field(default="", description="问题标题")
+    ui_path: str = Field(default="", description="发生模块或页面路径")
+    step: str = Field(default="", description="复现步骤或操作描述")
+    actual_error: str = Field(default="", description="报错日志、异常堆栈或现象描述")
+    screenshot_base64: Optional[str] = Field(default=None, description="可选现场截图（支持 data:image/...;base64,...）")
+
+
+class BugAdhocAnalyzeResponse(BaseModel):
+    """临时在线 AI 缺陷分析响应模型"""
+    app_name: str = Field(description="所属矿山应用代号")
+    model_used: str = Field(description="本次分析使用的多模态大模型名称")
+    category: str = Field(description="问题技术定性")
+    root_cause: str = Field(description="直接根因事实")
+    fix_action: str = Field(description="具体修复建议")
+    recommended_assignee: str = Field(description="大模型原始建议指派人")
+    resolved_assignee: str = Field(description="经规则分流后的标准禅道责任人")
+    analysis_notes: str = Field(description="标准格式化的 Markdown 分析结论")
+
+
+class BugAdhocSaveRequest(BaseModel):
+    """将临时分析结果保存入全局缺陷库的请求模型"""
+    app_name: str = Field(default="zhaiwan", description="所属矿山应用代号")
+    title: str = Field(..., min_length=1, description="缺陷标题")
+    severity: str = Field(default="Medium", description="严重程度: High / Medium / Low")
+    ui_path: str = Field(default="", description="页面路径或模块")
+    step: str = Field(default="", description="复现步骤")
+    actual_error: str = Field(default="", description="报错日志与实际结果")
+    analysis_notes: str = Field(default="", description="AI 初诊分析结论")
+    assignee: str = Field(default="Unassigned", description="责任人")
+    remark: Optional[str] = Field(default=None, description="人工补充备注")
+    screenshot_base64: Optional[str] = Field(default=None, description="可选现场截图 Base64")
+
+
+class CrashFileParseResponse(BaseModel):
+    """UE 崩溃文件（CrashContext.runtime-xml / *.log）解析响应模型"""
+    filename: str
+    file_type: str
+    crash_type: Optional[str] = None
+    is_fatal: bool = False
+    seconds_since_start: Optional[int] = None
+    error_message: str = ""
+    callstack_top: List[str] = Field(default_factory=list)
+    fatal_hits: List[Dict[str, str]] = Field(default_factory=list)
+    summary_text: str = ""
+
+
 class PerformanceMetricResponse(BaseModel):
     """全景性能时序数据单点响应模型"""
     id: int = Field(description="自增主键序号")

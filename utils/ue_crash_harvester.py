@@ -210,6 +210,50 @@ class UECrashHarvester:
     # 3. 解析单个 UECC-* 崩溃目录与日志增量
     # ------------------------------------------------------------------
     @staticmethod
+    def parse_crash_context_xml_text(raw_xml: str, source_name: str = "CrashContext.runtime-xml") -> Dict[str, Any]:
+        """从 XML 文本解析 UE5 CrashContext.runtime-xml 核心崩溃类型、错误信息与堆栈前段"""
+        info: Dict[str, Any] = {
+            "dir_name": source_name,
+            "path": source_name,
+            "crash_type": "Unknown",
+            "is_fatal": True,
+            "seconds_since_start": None,
+            "error_message": "",
+            "callstack_top": [],
+        }
+        if not raw_xml or not raw_xml.strip():
+            return info
+
+        try:
+            root = ET.fromstring(raw_xml)
+            props = root.find("RuntimeProperties")
+            if props is None:
+                return info
+
+            crash_type = (props.findtext("CrashType") or "Unknown").strip()
+            err_msg = (props.findtext("ErrorMessage") or "").strip()
+            sec_str = (props.findtext("SecondsSinceStart") or "").strip()
+            callstack_raw = (props.findtext("CallStack") or props.findtext("PCallStack") or "").strip()
+
+            info["crash_type"] = crash_type
+            info["is_fatal"] = crash_type.lower() not in NON_FATAL_CRASH_TYPES
+            if sec_str.isdigit():
+                info["seconds_since_start"] = int(sec_str)
+
+            msg_lines = [ln.strip() for ln in err_msg.splitlines() if ln.strip()]
+            info["error_message"] = msg_lines[0][:300] if msg_lines else ""
+
+            stack_lines: List[str] = []
+            if callstack_raw:
+                stack_lines = [ln.strip() for ln in callstack_raw.splitlines() if ln.strip()]
+            elif len(msg_lines) > 1:
+                stack_lines = [ln for ln in msg_lines[1:] if "!" in ln or "0x" in ln]
+            info["callstack_top"] = stack_lines[:15]
+        except Exception as e:
+            info["parse_error"] = str(e)
+        return info
+
+    @staticmethod
     def parse_crash_context(crash_dir: Path) -> Dict[str, Any]:
         """解析 UE5 CrashContext.runtime-xml 提取核心崩溃类型、错误信息与堆栈前段"""
         info: Dict[str, Any] = {
@@ -227,34 +271,106 @@ class UECrashHarvester:
 
         try:
             raw_xml = xml_path.read_text(encoding="utf-8", errors="ignore")
-            root = ET.fromstring(raw_xml)
-            props = root.find("RuntimeProperties")
-            if props is None:
-                return info
-
-            crash_type = (props.findtext("CrashType") or "Unknown").strip()
-            err_msg = (props.findtext("ErrorMessage") or "").strip()
-            sec_str = (props.findtext("SecondsSinceStart") or "").strip()
-            callstack_raw = (props.findtext("CallStack") or "").strip()
-
-            info["crash_type"] = crash_type
-            info["is_fatal"] = crash_type.lower() not in NON_FATAL_CRASH_TYPES
-            if sec_str.isdigit():
-                info["seconds_since_start"] = int(sec_str)
-
-            # ErrorMessage 经常内嵌 Stack:，拆分出首行摘要和堆栈
-            msg_lines = [ln.strip() for ln in err_msg.splitlines() if ln.strip()]
-            info["error_message"] = msg_lines[0][:300] if msg_lines else ""
-
-            stack_lines: List[str] = []
-            if callstack_raw:
-                stack_lines = [ln.strip() for ln in callstack_raw.splitlines() if ln.strip()]
-            elif len(msg_lines) > 1:
-                stack_lines = [ln for ln in msg_lines[1:] if "!" in ln or "0x" in ln]
-            info["callstack_top"] = stack_lines[:10]
+            parsed = UECrashHarvester.parse_crash_context_xml_text(raw_xml, source_name=crash_dir.name)
+            parsed["path"] = str(crash_dir)
+            parsed["callstack_top"] = (parsed.get("callstack_top") or [])[:10]
+            return parsed
         except Exception as e:
             info["parse_error"] = str(e)
         return info
+
+    @staticmethod
+    def scan_log_text_fatal_entries(raw_text: str, source_name: str = "ue.log", max_hits: int = 12) -> List[Dict[str, str]]:
+        """从纯文本日志中扫描致命崩溃与显存/D3D12 报错特征行"""
+        hits: List[Dict[str, str]] = []
+        if not raw_text:
+            return hits
+        for line in raw_text.splitlines():
+            clean = line.strip()
+            if not clean:
+                continue
+            for tag, pat in FATAL_LOG_PATTERNS:
+                if pat.search(clean):
+                    hits.append({
+                        "file": source_name,
+                        "category": tag,
+                        "line": clean[:320],
+                    })
+                    if len(hits) >= max_hits:
+                        return hits
+                    break
+        return hits
+
+    @staticmethod
+    def parse_uploaded_crash_file(filename: str, content_bytes: bytes) -> Dict[str, Any]:
+        """
+        解析用户上传的 UE 崩溃文件（CrashContext.runtime-xml / *.log / *.txt），
+        返回结构化解析信息与可直接注入 AI 诊断的格式化摘要文本。
+        """
+        safe_name = os.path.basename(filename or "crash_file")
+        # 仅保留末尾最多 2MB 文本，避免超大开发日志拖慢解析
+        if len(content_bytes) > 2 * 1024 * 1024:
+            text = content_bytes[-2 * 1024 * 1024:].decode("utf-8", errors="ignore")
+        else:
+            text = content_bytes.decode("utf-8", errors="ignore")
+
+        is_xml = (
+            safe_name.lower().endswith(".xml")
+            or safe_name.lower().endswith(".runtime-xml")
+            or "<FGenericCrashContext" in text[:4000]
+        )
+
+        if is_xml:
+            parsed = UECrashHarvester.parse_crash_context_xml_text(text, source_name=safe_name)
+            sec = parsed.get("seconds_since_start")
+            sec_txt = f" | 运行时长: {sec}s" if sec is not None else ""
+            fatal_label = "致命崩溃" if parsed.get("is_fatal") else "非致命 Ensure 告警"
+            lines = [
+                f"[UE 崩溃上下文解析] 文件: {safe_name}",
+                f"崩溃类型: {parsed.get('crash_type')} ({fatal_label}){sec_txt}",
+                f"核心报错: {parsed.get('error_message') or '无摘要'}",
+            ]
+            stack_top = parsed.get("callstack_top") or []
+            if stack_top:
+                lines.append("调用栈前段:")
+                lines.extend(f"  {s}" for s in stack_top)
+            return {
+                "filename": safe_name,
+                "file_type": "ue_crash_xml",
+                "crash_type": parsed.get("crash_type"),
+                "is_fatal": bool(parsed.get("is_fatal")),
+                "seconds_since_start": sec,
+                "error_message": parsed.get("error_message") or "",
+                "callstack_top": stack_top,
+                "fatal_hits": [],
+                "summary_text": "\n".join(lines),
+            }
+
+        fatal_hits = UECrashHarvester.scan_log_text_fatal_entries(text, source_name=safe_name, max_hits=15)
+        tail_lines = [ln.strip() for ln in text.splitlines() if ln.strip()][-30:]
+        lines = [f"[UE 日志解析] 文件: {safe_name}"]
+        if fatal_hits:
+            lines.append(f"命中致命/关键异常 ({len(fatal_hits)} 条):")
+            for hit in fatal_hits:
+                lines.append(f"  [{hit['category']}] {hit['line']}")
+        else:
+            lines.append("未命中标准 Fatal/D3D12/OOM 特征关键字，已提取日志末尾关键片段供 AI 研判:")
+        if tail_lines:
+            lines.append("日志末尾片段:")
+            lines.extend(f"  {ln[:280]}" for ln in tail_lines[-20:])
+
+        first_msg = fatal_hits[0]["line"] if fatal_hits else (tail_lines[-1][:240] if tail_lines else "")
+        return {
+            "filename": safe_name,
+            "file_type": "ue_log",
+            "crash_type": fatal_hits[0]["category"] if fatal_hits else "LogTail",
+            "is_fatal": bool(fatal_hits),
+            "seconds_since_start": None,
+            "error_message": first_msg,
+            "callstack_top": [],
+            "fatal_hits": fatal_hits,
+            "summary_text": "\n".join(lines),
+        }
 
     def _scan_log_fatal_entries(self, saved: Path, max_hits: int = 8) -> List[Dict[str, str]]:
         """增量扫描 Saved/Logs/*.log 中自基线以来新出现的致命崩溃特征行"""
