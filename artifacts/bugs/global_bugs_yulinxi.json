@@ -1,18 +1,18 @@
 [
   {
     "id": "BUG-20261125-006",
-    "run_id": "smoke_20261125_121843",
+    "run_id": "smoke_20261203_094929",
     "title": "[explore_20261125_110945] 探索操作 '下拉菜单项【首页总览】' 触发底层异常",
     "severity": "Medium",
     "status": "激活",
     "date": "2026-11-25",
-    "occurrences": 3,
-    "last_seen": "2026-11-25",
+    "occurrences": 5,
+    "last_seen": "2026-12-03",
     "step": "[API-HEALTH] 模块【首页 -> 首页总览】初载接口通信校验",
     "actual": "【底层接口异常】\n网络请求失败 HTTP 404: http://localhost:9530/geo/files/terrain--yulinxi-hole-cliff-join/layer.json/layer.json\n网络请求失败 HTTP 404: http://localhost:9530/geo/files/terrain--yulinxi-hole-cliff-join/layer.json/0/1/0.terrain?v=1.0.0\n网络请求失败 HTTP 404: http://localhost:9530/geo/files/terrain--yulinxi-hole-cliff-join/layer.json/0/0/0.terrain?v=1.0.0",
     "app": "yulinxi",
     "assignee": "陈贻雄",
-    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-11/smoke_20261125_121843/bugs/BUG-20261125-006_122209.png",
+    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-006_095327.png",
     "before_screenshot": null,
     "action_type": "API_ASSERT",
     "target_element": "首页 -> 首页总览",
@@ -23,7 +23,7 @@
       "首页",
       "首页总览"
     ],
-    "analysis_notes": "**【问题定性】** 【前端】地形图层资源路径拼接错误导致404\n\n**【直接根因】**\n[\"请求URL重复拼接'layer.json'：实际请求为/terrain--yulinxi-hole-cliff-join/layer.json/layer.json，应为/terrain--yulinxi-hole-cliff-join/layer.json\", '子瓦片路径格式错误：/0/1/0.terrain?v=1.0.0 应为 /0/1/0.terrain（无多余路径层级）', '问题出现在地形图层初始化逻辑中，未正确解析layer.json基础路径']\n\n**【修复建议】** 修正地形图层加载器中URL构建逻辑，避免重复拼接'layer.json'；确保瓦片路径按Cesium标准格式生成（如tileUrlTemplate中使用{z}/{x}/{y}.terrain）\n\n**【建议指派】** 陈贻雄 (前端)",
+    "analysis_notes": "**【问题定性】** 【前端】地形图层资源路径拼接错误导致404\n\n**【直接根因】**\n[\"请求URL重复拼接'layer.json'：实际应为/geo/files/terrain--yulinxi-hole-cliff-join/layer.json，但客户端发出/.../layer.json/layer.json\", '地形瓦片请求路径含冗余层级：如/0/1/0.terrain?v=1.0.0前缀多出layer.json子路径', '资源加载逻辑未校验基础路径合法性，直接拼接导致无效URL']\n\n**【修复建议】** 修正地形图层配置中baseURL拼接逻辑，确保layer.json仅出现一次；检查Cesium或自定义3D引擎中terrainProvider的url构造函数，移除重复路径片段。\n\n**【建议指派】** 陈贻雄 (前端)",
     "first_step": "[CLICK] 交互目标: '下拉菜单项【首页总览】' (页面路径: 首页 -> 首页总览)",
     "first_ui_path": "首页 -> 首页总览",
     "first_target_element": "下拉菜单项【首页总览】",
@@ -53,6 +53,30 @@
         "global_step": 7,
         "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-11/smoke_20261125_121843/bugs/BUG-20261125-006_122209.png",
         "before_screenshot": null
+      },
+      {
+        "run_id": "smoke_20261203_094929",
+        "timestamp": "2026-12-03 09:53:22",
+        "step": "[CONSOLE-HEALTH] 模块【首页 -> 首页总览】初载控制台嗅探",
+        "ui_path": "首页 -> 首页总览",
+        "target_element": "首页 -> 首页总览",
+        "action_type": "ASSERT_NO_CONSOLE_ERRORS",
+        "actual_error": "【前端致命崩溃】\n[console_error @ vendor-B1xUmRPc.js:0] TypeError: Cannot read properties of null (reading 'id')\n    at hn.fn (http://localhost:9530/minescope/assets/ObliquePhotographyScene-BWOS9b2U.js:13:14344)\n    at He (http://localhost:9530/minescope/assets/vendor-B1xUmRPc.js:1:6870)\n    at get value (http://localhost:9530/minescope/assets/vendor-B1xUmRPc.js:1:18697)\n    at http://localhost:9530/minescope/assets/ObliquePhotographyScene-BWOS9b2U.js:13:14699\n    at Cn (http://localhost:9530/minescope/assets/vendor-B1xUmRPc.js:1:20547)\n    at wn (http://localhost:9530/minescope/assets/vendor-B1xUmRPc.js:1:20607)\n    at l.call (http://localhost:9530/minescope/assets/vendor-B1xUmRPc.js:1:23869)\n    at Me.fn (http://localhost:9530/minescope/assets/vendor-B1xUmRPc.js:1:19331)\n    at Me.run (http://localhost:9530/minescope/assets/vendor-B1xUmRPc.js:1:5470)\n    at xn (http://localhost:9530/minescope/assets/vendor-B1xUmRPc.js:1:20018)\n[page_error] Cannot read properties of undefined (reading 'licenseUrl')",
+        "global_step": 7,
+        "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-006.png",
+        "before_screenshot": null
+      },
+      {
+        "run_id": "smoke_20261203_094929",
+        "timestamp": "2026-12-03 09:53:27",
+        "step": "[API-HEALTH] 模块【首页 -> 首页总览】初载接口通信校验",
+        "ui_path": "首页 -> 首页总览",
+        "target_element": "首页 -> 首页总览",
+        "action_type": "API_ASSERT",
+        "actual_error": "【底层接口异常】\n网络请求失败 HTTP 404: http://localhost:9530/geo/files/terrain--yulinxi-hole-cliff-join/layer.json/layer.json\n网络请求失败 HTTP 404: http://localhost:9530/geo/files/terrain--yulinxi-hole-cliff-join/layer.json/0/1/0.terrain?v=1.0.0\n网络请求失败 HTTP 404: http://localhost:9530/geo/files/terrain--yulinxi-hole-cliff-join/layer.json/0/0/0.terrain?v=1.0.0",
+        "global_step": 7,
+        "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-006_095327.png",
+        "before_screenshot": null
       }
     ],
     "affected_modules": [
@@ -62,18 +86,18 @@
   },
   {
     "id": "BUG-20261125-011",
-    "run_id": "smoke_20261125_121843",
+    "run_id": "smoke_20261203_094929",
     "title": "[smoke_20261125_121843] 页面初载发现底层接口异常: 【生产管理 -> 能耗管理】",
     "severity": "Medium",
     "status": "激活",
     "date": "2026-11-25",
-    "occurrences": 1,
-    "last_seen": "2026-11-25",
+    "occurrences": 2,
+    "last_seen": "2026-12-03",
     "step": "[API-HEALTH] 模块【生产管理 -> 能耗管理】初载接口通信校验",
-    "actual": "【底层接口异常】\n网络请求失败 HTTP 404: http://localhost:9530/nplusone/produceDailyPlan/pageIndicatorReports?year=2026&startDate=2026-11-18&endDate=2026-11-25&pageNum=1&pageSize=10&indicatorCode=zhayao\n网络请求失败 HTTP 404: http://localhost:9530/nplusone/produceDailyPlan/pageIndicatorReports?year=2026&startDate=2026-11-18&endDate=2026-11-25&pageNum=1&pageSize=10&indicatorCode=leiguan",
+    "actual": "【底层接口异常】\n网络请求失败 HTTP 404: http://localhost:9530/nplusone/produceDailyPlan/pageIndicatorReports?year=2026&startDate=2026-11-26&endDate=2026-12-03&pageNum=1&pageSize=10&indicatorCode=zhayao\n网络请求失败 HTTP 404: http://localhost:9530/nplusone/produceDailyPlan/pageIndicatorReports?year=2026&startDate=2026-11-26&endDate=2026-12-03&pageNum=1&pageSize=10&indicatorCode=leiguan",
     "app": "yulinxi",
     "assignee": "陈贻雄",
-    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-11/smoke_20261125_121843/bugs/BUG-20261125-011.png",
+    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-011.png",
     "before_screenshot": null,
     "action_type": "API_ASSERT",
     "target_element": "生产管理 -> 能耗管理",
@@ -84,22 +108,45 @@
       "生产管理",
       "能耗管理"
     ],
-    "analysis_notes": "**【问题定性】** 【后端】接口路径拼写错误导致404\n\n**【直接根因】**\n[\"请求URL为 /nplusone/produceDailyPlan/pageIndicatorReports，但实际后端路由应为 /nplusone/produce/dailyPlan/pageIndicatorReports（缺少'daily'层级）\", '两个indicatorCode（zhayao、leiguan）均触发相同404，确认非参数问题，系路径结构错误']\n\n**【修复建议】** 修正后端Controller映射路径：将@Mapping(\"/produceDailyPlan\")改为@Mapping(\"/produce/dailyPlan\")，或统一前端请求URL前缀为 /nplusone/produce/dailyPlan\n\n**【建议指派】** 梅本霞 (后端)"
+    "analysis_notes": "**【问题定性】** 【后端】接口路径拼写错误导致404\n\n**【直接根因】**\n['接口URL中路径为 /nplusone/produceDailyPlan/pageIndicatorReports，但实际后端服务未注册该路径', '两个请求参数 indicatorCode=zhayao 和 leiguan 均触发相同404，说明非参数问题而是路径缺失']\n\n**【修复建议】** 检查后端Spring Boot路由配置，确认是否应为 /nplusone/produce/dailyPlan/pageIndicatorReports 或其他正确路径；同步核对前端API调用地址拼写\n\n**【建议指派】** 梅本霞 (后端)",
+    "first_step": "[API-HEALTH] 模块【生产管理 -> 能耗管理】初载接口通信校验",
+    "first_ui_path": "生产管理 -> 能耗管理",
+    "first_target_element": "生产管理 -> 能耗管理",
+    "first_screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-011.png",
+    "first_run_id": "smoke_20261203_094929",
+    "recurrence_history": [
+      {
+        "run_id": "smoke_20261203_094929",
+        "timestamp": "2026-12-03 09:51:05",
+        "step": "[API-HEALTH] 模块【生产管理 -> 能耗管理】初载接口通信校验",
+        "ui_path": "生产管理 -> 能耗管理",
+        "target_element": "生产管理 -> 能耗管理",
+        "action_type": "API_ASSERT",
+        "actual_error": "【底层接口异常】\n网络请求失败 HTTP 404: http://localhost:9530/nplusone/produceDailyPlan/pageIndicatorReports?year=2026&startDate=2026-11-26&endDate=2026-12-03&pageNum=1&pageSize=10&indicatorCode=zhayao\n网络请求失败 HTTP 404: http://localhost:9530/nplusone/produceDailyPlan/pageIndicatorReports?year=2026&startDate=2026-11-26&endDate=2026-12-03&pageNum=1&pageSize=10&indicatorCode=leiguan",
+        "global_step": 3,
+        "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-011.png",
+        "before_screenshot": null
+      }
+    ],
+    "affected_modules": [
+      "生产管理 -> 能耗管理"
+    ],
+    "last_recurrence_step": 3
   },
   {
     "id": "BUG-20261125-012",
-    "run_id": "smoke_20261125_121843",
+    "run_id": "smoke_20261203_094929",
     "title": "[smoke_20261125_121843] 页面初载发现底层接口异常: 【安全管理 -> 安全教育培训】",
     "severity": "Medium",
     "status": "激活",
     "date": "2026-11-25",
-    "occurrences": 1,
-    "last_seen": "2026-11-25",
+    "occurrences": 2,
+    "last_seen": "2026-12-03",
     "step": "[API-HEALTH] 模块【安全管理 -> 安全教育培训】初载接口通信校验",
     "actual": "【底层接口异常】\n接口业务报错: 接口业务报错: record not found (方法: getSafetyEducationStatistics, 业务码: 7)",
     "app": "yulinxi",
     "assignee": "陈贻雄",
-    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-11/smoke_20261125_121843/bugs/BUG-20261125-012.png",
+    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-012.png",
     "before_screenshot": null,
     "action_type": "API_ASSERT",
     "target_element": "安全管理 -> 安全教育培训",
@@ -110,22 +157,45 @@
       "安全管理",
       "安全教育培训"
     ],
-    "analysis_notes": "**【问题定性】** 【后端】getSafetyEducationStatistics 接口未处理空数据场景导致 record not found\n\n**【直接根因】**\n['接口方法 getSafetyEducationStatistics 返回业务码 7（record not found）', '前端页面初载时依赖该接口填充统计卡片，但无兜底空数据逻辑']\n\n**【修复建议】** 后端在 getSafetyEducationStatistics 中对空查询结果返回空对象而非报错；前端调用处增加空值校验避免渲染异常。\n\n**【建议指派】** 梅本霞 (后端)"
+    "analysis_notes": "**【问题定性】** 【后端】getSafetyEducationStatistics 接口未处理空数据场景导致 record not found\n\n**【直接根因】**\n['接口方法 getSafetyEducationStatistics 返回业务码 7（record not found）', '前端页面初载时依赖该接口填充统计卡片，但无兜底空数据逻辑', '鱼林溪矿山当前无安全教育统计数据，触发数据库查询空结果异常']\n\n**【修复建议】** 后端在 getSafetyEducationStatistics 中对空查询结果返回空对象而非抛出 record not found；前端同步增加接口返回空时的默认值渲染逻辑。\n\n**【建议指派】** 梅本霞 (后端)",
+    "first_step": "[API-HEALTH] 模块【安全管理 -> 安全教育培训】初载接口通信校验",
+    "first_ui_path": "安全管理 -> 安全教育培训",
+    "first_target_element": "安全管理 -> 安全教育培训",
+    "first_screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-012.png",
+    "first_run_id": "smoke_20261203_094929",
+    "recurrence_history": [
+      {
+        "run_id": "smoke_20261203_094929",
+        "timestamp": "2026-12-03 09:56:31",
+        "step": "[API-HEALTH] 模块【安全管理 -> 安全教育培训】初载接口通信校验",
+        "ui_path": "安全管理 -> 安全教育培训",
+        "target_element": "安全管理 -> 安全教育培训",
+        "action_type": "API_ASSERT",
+        "actual_error": "【底层接口异常】\n接口业务报错: 接口业务报错: record not found (方法: getSafetyEducationStatistics, 业务码: 7)",
+        "global_step": 14,
+        "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-012.png",
+        "before_screenshot": null
+      }
+    ],
+    "affected_modules": [
+      "安全管理 -> 安全教育培训"
+    ],
+    "last_recurrence_step": 14
   },
   {
     "id": "BUG-20261125-013",
-    "run_id": "smoke_20261125_121843",
+    "run_id": "smoke_20261203_094929",
     "title": "[smoke_20261125_121843] 页面初载发现底层接口异常: 【安全管理 -> 人员管理】",
     "severity": "Medium",
     "status": "激活",
     "date": "2026-11-25",
-    "occurrences": 1,
-    "last_seen": "2026-11-25",
+    "occurrences": 2,
+    "last_seen": "2026-12-03",
     "step": "[API-HEALTH] 模块【安全管理 -> 人员管理】初载接口通信校验",
     "actual": "【底层接口异常】\n接口业务报错: 接口业务报错: record not found (方法: getSafetyEducationStatistics, 业务码: 7)",
     "app": "yulinxi",
     "assignee": "陈贻雄",
-    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-11/smoke_20261125_121843/bugs/BUG-20261125-013.png",
+    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-013.png",
     "before_screenshot": null,
     "action_type": "API_ASSERT",
     "target_element": "安全管理 -> 人员管理",
@@ -136,6 +206,29 @@
       "安全管理",
       "人员管理"
     ],
-    "analysis_notes": "**【问题定性】** 【后端】getSafetyEducationStatistics 接口查询无记录返回业务码7\n\n**【直接根因】**\n[\"接口方法 getSafetyEducationStatistics 调用返回 'record not found'（业务码7）\", '初载时该接口被调用但数据库无对应统计记录数据']\n\n**【修复建议】** 后端在 getSafetyEducationStatistics 接口中对空结果集应返回默认空对象/空数组而非抛出 record not found 异常；前端需兼容空数据渲染。\n\n**【建议指派】** 梅本霞 (后端)"
+    "analysis_notes": "**【问题定性】** 【后端】getSafetyEducationStatistics 接口未处理空数据场景导致 record not found\n\n**【直接根因】**\n['接口方法 getSafetyEducationStatistics 返回业务码 7（record not found）', '前端初载时调用该接口获取安全教育统计，但数据库无对应记录', '后端未对空数据返回兜底默认结构，直接抛出异常']\n\n**【修复建议】** 后端在 getSafetyEducationStatistics 方法中增加空记录判空逻辑，返回空数组或默认统计对象；前端同步增加接口响应容错处理。\n\n**【建议指派】** 梅本霞 (后端)",
+    "first_step": "[API-HEALTH] 模块【安全管理 -> 人员管理】初载接口通信校验",
+    "first_ui_path": "安全管理 -> 人员管理",
+    "first_target_element": "安全管理 -> 人员管理",
+    "first_screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-013.png",
+    "first_run_id": "smoke_20261203_094929",
+    "recurrence_history": [
+      {
+        "run_id": "smoke_20261203_094929",
+        "timestamp": "2026-12-03 09:57:03",
+        "step": "[API-HEALTH] 模块【安全管理 -> 人员管理】初载接口通信校验",
+        "ui_path": "安全管理 -> 人员管理",
+        "target_element": "安全管理 -> 人员管理",
+        "action_type": "API_ASSERT",
+        "actual_error": "【底层接口异常】\n接口业务报错: 接口业务报错: record not found (方法: getSafetyEducationStatistics, 业务码: 7)",
+        "global_step": 15,
+        "screenshot": "D:/Auto/electron_ai_vision/reports/runs/yulinxi/2026-12/smoke_20261203_094929/bugs/BUG-20261125-013.png",
+        "before_screenshot": null
+      }
+    ],
+    "affected_modules": [
+      "安全管理 -> 人员管理"
+    ],
+    "last_recurrence_step": 15
   }
 ]

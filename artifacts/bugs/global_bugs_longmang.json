@@ -1,0 +1,21 @@
+[
+  {
+    "id": "BUG-20261202-001",
+    "run_id": "yaml_20261202_144050",
+    "title": "[test_ue_perf_stability] Step 7 异常崩溃",
+    "severity": "Medium",
+    "status": "激活",
+    "date": "2026-12-02",
+    "occurrences": 1,
+    "last_seen": "2026-12-02",
+    "step": "压测结束 UE 内存/显存与帧率终期验收",
+    "actual": "🚨 显存/内存探针断言失败！【全栈内存/显存与渲染性能告警】伴生引擎 [LongMang.exe] 虚拟提交量(Commit)超限 (14876.4MB > 阈值 12288.0MB, 基线 15113.9MB, Δ=-237.6MB); 宿主机物理内存严重告急 (95% > 警戒线 90%, 剩余 1282.7MB) | 探针详情: JSHeap: 13.01MB -> 12.83MB (Δ=-0.18MB, 0.99x) | DOM: 390 -> 390 (Δ=+0) | Listeners: 128 -> 128 (Δ=+0) | ECharts=0, Canvas=0, Video=1 | LongMang.exe: RAM=7218.8MB(Δ=-302.9MB), Commit=14876.4MB(Δ=-237.6MB) | VRAM=7490.0MB(Δ=+395.0MB), GPU=99.0% | FPS=52 | HostRAM=95%",
+    "app": "longmang",
+    "assignee": "Unassigned",
+    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/longmang/2026-12/yaml_20261202_144050/bugs/BUG-20261202-001.png",
+    "before_screenshot": null,
+    "tags": [
+      "常规交互"
+    ]
+  }
+]

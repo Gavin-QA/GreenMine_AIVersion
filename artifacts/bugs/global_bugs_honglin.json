@@ -4,7 +4,7 @@
     "run_id": "explore_20261125_110300",
     "title": "[explore_20261125_110300] 探索操作 '顶部一级菜单【设备管理】' 触发底层异常",
     "severity": "Medium",
-    "status": "激活",
+    "status": "已关闭",
     "date": "2026-11-25",
     "occurrences": 1,
     "last_seen": "2026-11-25",
@@ -24,7 +24,8 @@
       "矿山简介",
       "一级菜单"
     ],
-    "analysis_notes": "**【问题定性】** 【后端】SSO令牌获取超时 + 前端静态资源404\n\n**【直接根因】**\n['接口 sso-data (http://localhost:9528/cloudreve/sso-data) 调用第三方 SSO 服务 http://172.28.25.134:7411/api/v4/sso/gva-token 时超时（context deadline exceeded）', '前端尝试加载 /resource-repository/scene-manifest.json 返回 404，该资源未部署或路径错误']\n\n**【修复建议】** 1. 检查后端 cloudreve 服务中 sso-data 接口的 HTTP 客户端超时配置（建议 >10s）及目标 SSO 服务连通性；2. 确认 scene-manifest.json 是否应由 resource-repository 服务提供，若缺失需补传或修正前端请求路径。\n\n**【建议指派】** 梅本霞 (后端)"
+    "analysis_notes": "**【问题定性】** 【后端】SSO令牌获取超时 + 前端静态资源404\n\n**【直接根因】**\n['接口 sso-data (http://localhost:9528/cloudreve/sso-data) 调用第三方 SSO 服务 http://172.28.25.134:7411/api/v4/sso/gva-token 时超时（context deadline exceeded）', '前端尝试加载 /resource-repository/scene-manifest.json 返回 404，该资源未部署或路径错误']\n\n**【修复建议】** 1. 检查后端 cloudreve 服务中 sso-data 接口的 HTTP 客户端超时配置（建议 >10s）及目标 SSO 服务连通性；2. 确认 scene-manifest.json 是否应由 resource-repository 服务提供，若缺失需补传或修正前端请求路径。\n\n**【建议指派】** 梅本霞 (后端)",
+    "remark": "已解决"
   },
   {
     "id": "BUG-20261125-005",
@@ -315,5 +316,38 @@
       "稳定分析"
     ],
     "analysis_notes": "**【问题定性】** 【后端】接口路径不存在：/api-lance/libraries/{id}/capabilities 路由未注册或服务未部署\n\n**【直接根因】**\n['请求URL为 http://120.26.2.164:7402/api-lance/libraries/46/capabilities?downsample_level=8，返回HTTP 404', '确认该接口在当前后端服务（非安全上下文环境）中未暴露或路由配置缺失']\n\n**【修复建议】** 检查后端服务是否部署了 /api-lance/libraries/{id}/capabilities 接口；若为新功能模块，需补全对应Controller与路由映射。\n\n**【建议指派】** 梅本霞 (后端)"
+  },
+  {
+    "id": "BUG-20261214-001",
+    "run_id": "adhoc_20261214",
+    "app": "honglin",
+    "title": "【预警分布】弹窗，手动查询的数据，与右侧【预警分布状态】显示的数字不相等",
+    "severity": "Medium",
+    "status": "激活",
+    "assignee": "陈贻雄",
+    "ui_path": "安全管理 > 安全管理统计",
+    "target_element": "现场手工上报",
+    "step": "1.  查看【预警分布状态】的值（预警恢复：16 ；待处理：11）\n2.  打开【预警分布】弹窗\n3. 手动输入筛选项（状态：待处理；时间：2026-12-08——2026-12-14）",
+    "action_type": "manual_adhoc",
+    "tags": [
+      "人工分析",
+      "honglin"
+    ],
+    "actual": "人工现场上报",
+    "actual_error": "人工现场上报",
+    "analysis_notes": "**【问题定性】** 【前端】弹窗筛选参数未同步至接口请求，导致数据与概览卡片不一致\n\n**【直接根因】**\n['右侧【预警分布状态】卡片显示‘预警恢复：16’为近一周聚合统计值', '弹窗中筛选条件为‘处理状态：已恢复’+时间范围‘2026-12-08 至 2026-12-14’，但查询结果仅10条，与卡片16条不符', '弹窗查询接口未携带时间范围参数（或后端忽略该参数），实际返回的是全量已恢复预警']\n\n**【修复建议】** 检查弹窗‘查询’按钮触发的接口调用，确保上报时间范围参数；若后端未支持时间过滤，需补充实现或前端做二次过滤。\n\n**【建议指派】** 陈贻雄 (前端)",
+    "remark": null,
+    "screenshot": "D:/Auto/electron_ai_vision/reports/runs/honglin/2026-12/adhoc_20261214/bugs/BUG-20261214-001.png",
+    "occurrences": 1,
+    "date": "2026-12-14",
+    "last_seen": "2026-12-14",
+    "affected_modules": [
+      "安全管理 > 安全管理统计"
+    ],
+    "details": {
+      "step": "1.  查看【预警分布状态】的值（预警恢复：16 ；待处理：11）\n2.  打开【预警分布】弹窗\n3. 手动输入筛选项（状态：待处理；时间：2026-12-08——2026-12-14）",
+      "expected": "系统运行正常、无报错或崩溃",
+      "actual": "人工现场上报"
+    }
   }
 ]

@@ -6213,7 +6213,7 @@
     "run_id": "explore_20261124_183702",
     "title": "[explore_20261124_183702] 页面物理常识违背/渲染脏值裸露 (资源管理 -> 资源储量 -> Ph1)",
     "severity": "High",
-    "status": "激活",
+    "status": "已合并",
     "date": "2026-11-25",
     "occurrences": 1,
     "last_seen": "2026-11-25",
@@ -6234,7 +6234,9 @@
       "Ph1",
       "弹窗"
     ],
-    "analysis_notes": "**【问题定性】** 【前端】未判空读取钻孔埋深字段导致NaN渲染\n\n**【直接根因】**\n[\"模态弹窗中'钻孔埋深'字段值为NaN，源自前端计算逻辑未校验原始数据有效性\", '接口返回的钻孔埋深字段（如boreholeDepth）为空/非数值类型，前端直接参与算术运算']\n\n**【修复建议】** 在钻孔详情组件中对埋深字段做Number()转换前增加空值与NaN校验，无效时默认显示'-'或0.00；同步检查后端该字段是否应必填并补全缺失值。\n\n**【建议指派】** 陈贻雄 (前端)"
+    "analysis_notes": "**【问题定性】** 【前端】未判空读取钻孔埋深字段导致NaN渲染\n\n**【直接根因】**\n[\"模态弹窗中'钻孔埋深'字段值为NaN，源自前端计算逻辑未校验原始数据有效性\", '接口返回的钻孔埋深字段（如boreholeDepth）为空/非数值类型，前端直接参与算术运算']\n\n**【修复建议】** 在钻孔详情组件中对埋深字段做Number()转换前增加空值与NaN校验，无效时默认显示'-'或0.00；同步检查后端该字段是否应必填并补全缺失值。\n\n**【建议指派】** 陈贻雄 (前端)",
+    "merged_into": "BUG-20261125-002",
+    "remark": "已合并至同源主缺陷 [BUG-20261125-002]"
   },
   {
     "id": "BUG-20261125-002",
@@ -6243,7 +6245,7 @@
     "severity": "High",
     "status": "激活",
     "date": "2026-11-25",
-    "occurrences": 1,
+    "occurrences": 2,
     "last_seen": "2026-11-25",
     "step": "[PHYSICS_SANITY_CHECK] 静默物理常识哨兵巡检 (路径: 资源管理 -> 资源储量 -> 钻孔)",
     "actual": "物理常识与合理性违背: 【前端渲染计算异常】钻孔详情弹窗中‘钻孔埋深’字段渲染为NaN，违反‘数据不能违背物理常识与工程合理性’铁律第1条（前端脏值裸露）。该字段应为有效非负深度值（单位：m），当前NaN表明前端在无有效输入时未做兜底处理。其余指标（地层厚度、品位、坐标等）均符合矿山物理常识与量纲规范。 | 异常明细: {'location': '钻孔详情模态弹窗 > 基础信息 > 钻孔埋深', 'value': 'NaN', 'violation_type': '前端渲染脏值裸露', 'reason': '物理上钻孔埋深必为非负实数，NaN 属于无效值泄漏；接口未返回该字段，前端计算逻辑缺陷导致'}\n静态预筛命中: [模态弹窗预览窗口] 前端计算脏值 NaN: 'NaN'",
@@ -6256,13 +6258,33 @@
     "ui_path": "资源管理 -> 资源储量 -> 钻孔",
     "global_step": 1006,
     "tags": [
-      "PHYSICS_SANITY_CHECK",
-      "资源管理",
+      "同源合并",
       "资源储量",
       "钻孔",
-      "弹窗"
+      "Ph1",
+      "弹窗",
+      "PHYSICS_SANITY_CHECK",
+      "资源管理"
     ],
-    "analysis_notes": "**【问题定性】** 【前端】未判空导致钻孔埋深字段渲染NaN\n\n**【直接根因】**\n[\"接口未返回'钻孔埋深'字段（如：/api/borehole/detail?code=ZK201）\", '前端组件中直接使用未校验的数值计算（如：depth = data.depth || data.elevation - data.surfaceHeight）', \"计算结果为NaN时未兜底为0或'-'\"]\n\n**【修复建议】** 在钻孔详情弹窗基础信息组件中，对钻孔埋深字段做空值与NaN校验，缺失时默认显示'-'或0；同步确认后端是否应返回该字段。\n\n**【建议指派】** 陈贻雄 (前端)"
+    "analysis_notes": "**【问题定性】** 【前端】未判空导致钻孔埋深字段渲染NaN\n\n**【直接根因】**\n[\"接口未返回'钻孔埋深'字段（如：/api/borehole/detail?code=ZK201）\", '前端组件中直接使用未校验的数值计算（如：depth = data.depth || data.elevation - data.surfaceHeight）', \"计算结果为NaN时未兜底为0或'-'\"]\n\n**【修复建议】** 在钻孔详情弹窗基础信息组件中，对钻孔埋深字段做空值与NaN校验，缺失时默认显示'-'或0；同步确认后端是否应返回该字段。\n\n**【建议指派】** 陈贻雄 (前端)",
+    "affected_modules": [
+      "资源管理 -> 资源储量 -> Ph1",
+      "资源管理 -> 资源储量 -> 钻孔"
+    ],
+    "recurrence_history": [
+      {
+        "run_id": "explore_20261124_183702",
+        "timestamp": "2026-11-25",
+        "step": "[PHYSICS_SANITY_CHECK] 静默物理常识哨兵巡检 (路径: 资源管理 -> 资源储量 -> Ph1)",
+        "ui_path": "资源管理 -> 资源储量 -> Ph1",
+        "target_element": "[模态弹窗预览窗口] 前端计算脏值 NaN: 'NaN'",
+        "action_type": "PHYSICS_SANITY_CHECK",
+        "actual_error": "物理常识与合理性违背: 模态弹窗中‘钻孔埋深’字段直接渲染为‘NaN’, 属于前端未处理空值/无效计算导致的脏值裸露，违反【前端渲染脏值裸露】零容忍铁律；其余指标均符合矿山物理常识（如厚度>0、品位∈[0%,100%]、资源量量级合理），无其他异常。 | 异常明细: {'location': '模态弹窗 > 钻孔详情 > 基础信息 > 钻孔埋深', 'value': 'NaN', 'violation_type': '前端渲染脏值裸露', 'physical_rule_breached': '数据完整性与工程可解释性（埋深必须为有效非负数值）', 'root_cause': '【前端渲染计算异常】'}\n静态预筛命中: [模态弹窗预览窗口] 前端计算脏值 NaN: 'NaN'",
+        "screenshot": "D:/Auto/electron_ai_vision/reports/runs/zhaiwan/2026-11/explore_20261124_183702/bugs/BUG-20261125-001.png",
+        "before_screenshot": null,
+        "merged_from": "BUG-20261125-001"
+      }
+    ]
   },
   {
     "id": "BUG-20261125-003",
@@ -6295,7 +6317,7 @@
     "run_id": "explore_20261125_183004",
     "title": "[explore_20261125_183004] 长航探索捕获前端内存/显存资源泄漏 (安全管理 -> 人车防碰撞)",
     "severity": "High",
-    "status": "激活",
+    "status": "已关闭",
     "date": "2026-11-25",
     "occurrences": 1,
     "last_seen": "2026-11-25",
@@ -6314,7 +6336,8 @@
       "安全管理",
       "人车防碰撞"
     ],
-    "analysis_notes": "**【问题定性】** 【前端】Vue 组件销毁时未解绑全局事件监听器（含 resize、message、customEvent）\n\n**【直接根因】**\n['人车防碰撞模块中多次动态创建 Vue 实例/子组件，未在 beforeDestroy 或 unmounted 中调用 window.removeEventListener / $off 清理监听器', 'ECharts 实例未通过 dispose() 释放，导致其内部绑定的 DOM 与事件残留', '内存水位突增与 DOM 节点暴增（384→29520）强相关，指向高频渲染+未销毁的预警标记组件']\n\n**【修复建议】** 在人车防碰撞主组件 unmounted 钩子中统一调用：window.removeEventListener('resize', handler); chart?.dispose(); 清理所有动态注册的监听器与图表实例；检查所有 $on/$once 使用处是否配对 $off。\n\n**【建议指派】** 陈贻雄 (前端)"
+    "analysis_notes": "**【问题定性】** 【前端】Vue 组件销毁时未解绑全局事件监听器（含 resize、message、customEvent）\n\n**【直接根因】**\n['人车防碰撞模块中多次动态创建 Vue 实例/子组件，未在 beforeDestroy 或 unmounted 中调用 window.removeEventListener / $off 清理监听器', 'ECharts 实例未通过 dispose() 释放，导致其内部绑定的 DOM 与事件残留', '内存水位突增与 DOM 节点暴增（384→29520）强相关，指向高频渲染+未销毁的预警标记组件']\n\n**【修复建议】** 在人车防碰撞主组件 unmounted 钩子中统一调用：window.removeEventListener('resize', handler); chart?.dispose(); 清理所有动态注册的监听器与图表实例；检查所有 $on/$once 使用处是否配对 $off。\n\n**【建议指派】** 陈贻雄 (前端)",
+    "remark": ""
   },
   {
     "id": "BUG-20261127-001",
