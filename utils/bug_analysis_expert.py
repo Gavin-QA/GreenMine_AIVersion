@@ -8,11 +8,12 @@ bug_analysis_expert.py — 研发级 AI 缺陷根因深度诊断与工单排障�
 
 import os
 import re
+import ast
 import json
 import base64
 import logging
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 
 logger = logging.getLogger("utils.bug_analysis_expert")
 
@@ -154,6 +155,37 @@ def build_expert_analysis_prompt(bug: Dict[str, Any], env_ctx: Dict[str, Any]) -
     return system_prompt, user_prompt
 
 
+def format_analysis_field(val: Any, fallback: str = "暂无") -> str:
+    """将大模型返回的字符串或列表字段统一排版为干净可读的文本（避免出现 ['a', 'b'] 原始列表字面量）"""
+    if val is None:
+        return fallback
+    items: Optional[List[str]] = None
+    if isinstance(val, (list, tuple)):
+        items = [str(x).strip() for x in val if str(x).strip()]
+    elif isinstance(val, str):
+        text = val.strip()
+        if not text:
+            return fallback
+        if text.startswith("[") and text.endswith("]"):
+            try:
+                parsed = ast.literal_eval(text)
+                if isinstance(parsed, (list, tuple)):
+                    items = [str(x).strip() for x in parsed if str(x).strip()]
+            except Exception:
+                items = None
+        if items is None:
+            return text
+    else:
+        text = str(val).strip()
+        return text or fallback
+
+    if not items:
+        return fallback
+    if len(items) == 1:
+        return items[0]
+    return "\n".join(f"- {it}" for it in items)
+
+
 def analyze_bug_expertly(
     agent,
     model: str,
@@ -161,40 +193,75 @@ def analyze_bug_expertly(
     crash_image_path: Optional[str] = None,
     app_key: Optional[str] = None,
     screenshot_base64: Optional[str] = None,
+    screenshots_base64: Optional[List[str]] = None,
 ) -> Tuple[str, Dict[str, Any]]:
     """
-    统一执行专家级 AI 缺陷根因深度诊断，返回格式化 Markdown 文本及结构化字典
+    统一执行专家级 AI 缺陷根因深度诊断，返回格式化 Markdown 文本及结构化字典。
+    支持单张或最多 4 张现场截图（screenshots_base64）进行多图交叉对比分析。
     """
     env_ctx = get_runtime_environment_context(app_key or bug.get("app"))
     system_prompt, user_prompt = build_expert_analysis_prompt(bug, env_ctx)
 
-    base64_img = screenshot_base64 or None
-    if not base64_img:
+    images: List[str] = []
+    for raw_img in (screenshots_base64 or []):
+        s = (raw_img or "").strip()
+        if s and s not in images:
+            images.append(s)
+    if screenshot_base64 and screenshot_base64.strip():
+        s = screenshot_base64.strip()
+        if s not in images:
+            images.insert(0, s)
+    images = images[:4]
+
+    if not images:
         target_img = crash_image_path or bug.get("screenshot") or bug.get("crash_screenshot")
         if target_img and Path(target_img).exists():
             try:
                 with open(target_img, "rb") as f:
-                    base64_img = base64.b64encode(f.read()).decode("utf-8")
+                    images.append(base64.b64encode(f.read()).decode("utf-8"))
             except Exception as ie:
                 logger.debug(f"读取缺陷截图 base64 失败 (降级为纯文本分析): {ie}")
 
-    result = agent._call_llm(
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
-        base64_image=base64_img,
-        model=model
-    )
+    if len(images) > 1:
+        user_prompt += f"\n\n【多图现场凭证】：本次共附带 {len(images)} 张按顺序上传的现场截图，请交叉比对各图中的数值、状态与界面差异后给出根因结论。"
+
+    if len(images) > 1:
+        result = agent._call_llm(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            base64_images=images,
+            model=model,
+        )
+    else:
+        result = agent._call_llm(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            base64_image=images[0] if images else None,
+            model=model,
+        )
 
     # 提取精简结构化字段并统一排版
-    category = str(result.get("category") or "技术定性待定").strip()
-    root_cause = str(result.get("root_cause") or result.get("root_cause_analysis") or result.get("summary") or "暂无").strip()
-    fix_action = str(result.get("fix_action") or result.get("solution_patch") or "请结合案发堆栈与截图定位处理").strip()
-    assignee = str(result.get("recommended_assignee") or "陈贻雄 (前端)").strip()
+    category = format_analysis_field(result.get("category"), "技术定性待定")
+    root_cause = format_analysis_field(
+        result.get("root_cause") or result.get("root_cause_analysis") or result.get("summary"),
+        "暂无",
+    )
+    fix_action = format_analysis_field(
+        result.get("fix_action") or result.get("solution_patch"),
+        "请结合案发堆栈与截图定位处理",
+    )
+    assignee = format_analysis_field(result.get("recommended_assignee"), "陈贻雄 (前端)")
+
+    if isinstance(result, dict):
+        result["category"] = category
+        result["root_cause"] = root_cause
+        result["fix_action"] = fix_action
+        result["recommended_assignee"] = assignee
 
     formatted_md = (
         f"**【问题定性】** {category}\n\n"
         f"**【直接根因】**\n{root_cause}\n\n"
-        f"**【修复建议】** {fix_action}\n\n"
+        f"**【修复建议】**\n{fix_action}\n\n"
         f"**【建议指派】** {assignee}"
     )
 

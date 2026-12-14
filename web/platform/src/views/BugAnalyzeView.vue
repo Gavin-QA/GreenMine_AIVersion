@@ -109,16 +109,45 @@
           ></textarea>
         </div>
 
-        <!-- 现场截图上传 / 粘贴 -->
+        <!-- 现场截图上传 / 粘贴（支持最多 4 张多图对比） -->
         <div class="ba-field">
           <div class="ba-label-row">
-            <label class="ba-label">现场截图（选填，支持多模态视觉分析）</label>
-            <span class="ba-hint">支持点击上传、拖拽或直接 Ctrl+V 粘贴截图</span>
+            <label class="ba-label">
+              现场截图（选填，支持多模态多图交叉对比 {{ screenshots.length }}/4）
+            </label>
+            <div class="ba-label-actions">
+              <span class="ba-hint">支持多选上传、拖拽或连续 Ctrl+V 粘贴</span>
+              <button
+                v-if="screenshots.length > 0"
+                type="button"
+                class="btn btn-secondary ba-btn-xs"
+                @click="clearAllScreenshots"
+              >
+                清空截图
+              </button>
+            </div>
           </div>
+
+          <div v-if="screenshots.length > 0" class="ba-img-grid">
+            <div v-for="(img, idx) in screenshots" :key="img.id" class="ba-img-card">
+              <span class="ba-img-index">#{{ idx + 1 }}</span>
+              <button
+                type="button"
+                class="ba-img-remove-btn"
+                title="移除该截图"
+                @click="removeScreenshot(idx)"
+              >
+                ×
+              </button>
+              <img :src="img.dataUrl" :alt="img.name" class="ba-img-thumb" />
+              <div class="ba-img-caption" :title="img.name">{{ img.name }}</div>
+            </div>
+          </div>
+
           <div
-            v-if="!form.screenshot_base64"
+            v-if="screenshots.length < MAX_SCREENSHOTS"
             class="ba-dropzone"
-            :class="{ dragging: isDraggingImg }"
+            :class="{ dragging: isDraggingImg, 'ba-dropzone-compact': screenshots.length > 0 }"
             @dragover.prevent="isDraggingImg = true"
             @dragleave.prevent="isDraggingImg = false"
             @drop.prevent="onImageDrop"
@@ -128,18 +157,12 @@
               ref="imageFileInput"
               type="file"
               accept="image/*"
+              multiple
               style="display: none;"
               @change="onImageSelected"
             />
             <div class="ba-dropzone-text">
-              <span class="ba-link-accent">点击选择图片</span>、拖拽图片，或直接按 <kbd class="ba-kbd">Ctrl</kbd>+<kbd class="ba-kbd">V</kbd> 粘贴剪贴板截图
-            </div>
-          </div>
-          <div v-else class="ba-img-preview-box">
-            <img :src="form.screenshot_base64" alt="现场截图预览" class="ba-img-preview" />
-            <div class="ba-img-actions">
-              <span class="ba-img-meta">{{ screenshotName || '剪贴板截图' }}</span>
-              <button type="button" class="btn btn-secondary ba-btn-xs" @click="clearScreenshot">移除截图</button>
+              <span class="ba-link-accent">{{ screenshots.length ? '继续添加截图' : '点击选择图片' }}</span>、拖拽图片，或直接按 <kbd class="ba-kbd">Ctrl</kbd>+<kbd class="ba-kbd">V</kbd> 粘贴（最多 {{ MAX_SCREENSHOTS }} 张）
             </div>
           </div>
         </div>
@@ -281,13 +304,14 @@ export default {
     const store = inject('platformStore')
     const { currentTab, options, showToast, fetchBugs } = store
 
+    const MAX_SCREENSHOTS = 4
+
     const form = reactive({
       app_name: '',
       title: '',
       ui_path: '',
       step: '',
       actual_error: '',
-      screenshot_base64: '',
     })
 
     const saveForm = reactive({
@@ -296,7 +320,7 @@ export default {
       remark: '',
     })
 
-    const screenshotName = ref('')
+    const screenshots = ref([])
     const crashFileInput = ref(null)
     const imageFileInput = ref(null)
     const isDraggingCrash = ref(false)
@@ -326,7 +350,7 @@ export default {
         form.title.trim() ||
         form.step.trim() ||
         form.actual_error.trim() ||
-        form.screenshot_base64.trim()
+        screenshots.value.length > 0
       )
     })
 
@@ -335,8 +359,7 @@ export default {
       form.ui_path = ''
       form.step = ''
       form.actual_error = ''
-      form.screenshot_base64 = ''
-      screenshotName.value = ''
+      screenshots.value = []
       crashParseInfo.value = null
       result.value = null
       savedBugId.value = ''
@@ -405,50 +428,71 @@ export default {
     }
 
     function onImageSelected(e) {
-      const file = e.target.files && e.target.files[0]
-      if (file) readImageFile(file)
+      const files = Array.from((e.target && e.target.files) || [])
+      if (files.length) addImageFiles(files)
     }
 
     function onImageDrop(e) {
       isDraggingImg.value = false
-      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]
-      if (file && file.type.startsWith('image/')) {
-        readImageFile(file)
-      }
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []).filter(
+        (f) => f && f.type && f.type.startsWith('image/')
+      )
+      if (files.length) addImageFiles(files)
     }
 
-    function readImageFile(file) {
-      if (file.size > 10 * 1024 * 1024) {
-        showToast('图片过大', '请上传 10MB 以内的截图', 'warning', 4000)
+    function addImageFiles(files) {
+      const remain = MAX_SCREENSHOTS - screenshots.value.length
+      if (remain <= 0) {
+        showToast('截图数量已达上限', `最多支持同时分析 ${MAX_SCREENSHOTS} 张截图`, 'warning', 3500)
         return
       }
-      const reader = new FileReader()
-      reader.onload = () => {
-        form.screenshot_base64 = String(reader.result || '')
-        screenshotName.value = file.name || '剪贴板截图'
+      const picked = files.slice(0, remain)
+      if (files.length > remain) {
+        showToast('部分图片已跳过', `最多保留 ${MAX_SCREENSHOTS} 张截图`, 'warning', 3500)
       }
-      reader.readAsDataURL(file)
+      picked.forEach((file) => {
+        if (file.size > 10 * 1024 * 1024) {
+          showToast('图片过大', `${file.name || '截图'} 超过 10MB 已跳过`, 'warning', 4000)
+          return
+        }
+        const reader = new FileReader()
+        reader.onload = () => {
+          if (screenshots.value.length >= MAX_SCREENSHOTS) return
+          const dataUrl = String(reader.result || '')
+          if (!dataUrl) return
+          screenshots.value.push({
+            id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            name: file.name || `剪贴板截图_${screenshots.value.length + 1}.png`,
+            dataUrl,
+          })
+        }
+        reader.readAsDataURL(file)
+      })
     }
 
-    function clearScreenshot() {
-      form.screenshot_base64 = ''
-      screenshotName.value = ''
+    function removeScreenshot(idx) {
+      screenshots.value.splice(idx, 1)
+    }
+
+    function clearAllScreenshots() {
+      screenshots.value = []
     }
 
     function handleGlobalPaste(e) {
       if (currentTab.value !== 'bug_analyze') return
       const items = e.clipboardData && e.clipboardData.items
       if (!items) return
+      const imgFiles = []
       for (let i = 0; i < items.length; i++) {
         const item = items[i]
         if (item.type && item.type.startsWith('image/')) {
           const file = item.getAsFile()
-          if (file) {
-            readImageFile(file)
-            showToast('已粘贴截图', '现场截图已加载，分析时将一并送入视觉模型', 'info', 3000)
-            break
-          }
+          if (file) imgFiles.push(file)
         }
+      }
+      if (imgFiles.length > 0) {
+        addImageFiles(imgFiles)
+        showToast('已粘贴截图', `已添加现场截图（当前 ${Math.min(screenshots.value.length + imgFiles.length, MAX_SCREENSHOTS)}/${MAX_SCREENSHOTS}）`, 'info', 2500)
       }
     }
 
@@ -464,6 +508,7 @@ export default {
       analyzing.value = true
       savedBugId.value = ''
       try {
+        const imgList = screenshots.value.map((s) => s.dataUrl)
         const resp = await fetch('/api/bugs/analyze_adhoc', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -473,7 +518,8 @@ export default {
             ui_path: form.ui_path,
             step: form.step,
             actual_error: form.actual_error,
-            screenshot_base64: form.screenshot_base64 || null,
+            screenshot_base64: imgList[0] || null,
+            screenshots_base64: imgList,
           }),
         })
         const data = await resp.json()
@@ -509,6 +555,7 @@ export default {
       if (!result.value || saving.value || savedBugId.value) return
       saving.value = true
       try {
+        const imgList = screenshots.value.map((s) => s.dataUrl)
         const resp = await fetch('/api/bugs/adhoc_save', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -521,7 +568,8 @@ export default {
             severity: saveForm.severity || 'Medium',
             assignee: saveForm.assignee || result.value.resolved_assignee || 'Unassigned',
             analysis_notes: result.value.analysis_notes || '',
-            screenshot_base64: form.screenshot_base64 || null,
+            screenshot_base64: imgList[0] || null,
+            screenshots_base64: imgList,
             remark: saveForm.remark || '',
           }),
         })
@@ -549,11 +597,12 @@ export default {
     }
 
     return {
+      MAX_SCREENSHOTS,
       currentTab,
       appList,
       form,
       saveForm,
-      screenshotName,
+      screenshots,
       crashFileInput,
       imageFileInput,
       isDraggingCrash,
@@ -572,7 +621,8 @@ export default {
       triggerImagePick,
       onImageSelected,
       onImageDrop,
-      clearScreenshot,
+      removeScreenshot,
+      clearAllScreenshots,
       runAdhocAnalyze,
       copyMarkdown,
       saveToBugHub,
@@ -808,33 +858,76 @@ export default {
   color: #fcd34d;
 }
 
-.ba-img-preview-box {
-  border: 1px solid var(--border-color);
-  border-radius: 8px;
-  padding: 8px;
-  background: rgba(10, 15, 28, 0.65);
+.ba-label-actions {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
 }
 
-.ba-img-preview {
-  max-height: 200px;
+.ba-img-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ba-img-card {
+  position: relative;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 6px;
+  background: rgba(10, 15, 28, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ba-img-index {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--accent-cyan);
+  border: 1px solid rgba(129, 140, 248, 0.35);
+}
+
+.ba-img-remove-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.85);
+  color: #f8fafc;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ba-img-remove-btn:hover {
+  background: var(--accent-danger);
+  border-color: var(--accent-danger);
+}
+
+.ba-img-thumb {
+  height: 116px;
   width: 100%;
   object-fit: contain;
-  border-radius: 6px;
+  border-radius: 5px;
   background: #05070c;
 }
 
-.ba-img-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.ba-img-meta {
-  font-size: 12px;
+.ba-img-caption {
+  font-size: 11px;
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;

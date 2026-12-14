@@ -124,15 +124,16 @@ def test_analyze_adhoc_endpoint(monkeypatch):
 
     captured = {}
 
-    def _fake_analyze(agent, model, bug, app_key=None, screenshot_base64=None):
+    def _fake_analyze(agent, model, bug, app_key=None, screenshot_base64=None, screenshots_base64=None):
         captured["bug"] = bug
         captured["app_key"] = app_key
         captured["has_img"] = bool(screenshot_base64)
+        captured["img_count"] = len(screenshots_base64 or [])
         return (
             "### AI 诊断报告\n- **问题定性**：UE GPU 显存崩溃",
             {
                 "category": "UE 客户端/渲染崩溃",
-                "root_cause": "D3D12 设备挂起，显存峰值超限",
+                "root_cause": ["D3D12 设备挂起", "显存峰值超限"],
                 "fix_action": "检查渲染资源释放与贴图流送池上限",
                 "recommended_assignee": "张三 (UE研发)",
             },
@@ -153,15 +154,17 @@ def test_analyze_adhoc_endpoint(monkeypatch):
             "ui_path": "生产管理 > 智能选矿",
             "step": "连续切换 3 次",
             "actual_error": "DXGI_ERROR_DEVICE_REMOVED",
-            "screenshot_base64": TINY_PNG_B64,
+            "screenshots_base64": [TINY_PNG_B64, TINY_PNG_B64 + "=="],
         },
     )
     assert resp.status_code == 200
     body = resp.json()
     assert body["app_name"] == "longmang"
     assert body["category"] == "UE 客户端/渲染崩溃"
+    assert body["root_cause"] == "- D3D12 设备挂起\n- 显存峰值超限"
     assert body["resolved_assignee"] == "张三"
     assert captured["has_img"] is True
+    assert captured["img_count"] == 2
     assert captured["app_key"] == "longmang"
 
 
@@ -206,6 +209,10 @@ def test_adhoc_save_endpoint(monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr("utils.bug_db_sync.save_bug_to_db", _fake_save_bug_to_db)
 
+    second_png_b64 = (
+        "data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
     resp = client.post(
         "/api/bugs/adhoc_save",
         json={
@@ -217,7 +224,7 @@ def test_adhoc_save_endpoint(monkeypatch, tmp_path: Path):
             "severity": "High",
             "assignee": "张三 (UE研发)",
             "analysis_notes": "### 诊断\n显存溢出",
-            "screenshot_base64": TINY_PNG_B64,
+            "screenshots_base64": [TINY_PNG_B64, second_png_b64],
             "remark": "现场验证",
         },
     )
@@ -235,3 +242,17 @@ def test_adhoc_save_endpoint(monkeypatch, tmp_path: Path):
     items = json.loads(json_file.read_text(encoding="utf-8"))
     assert len(items) == 1
     assert items[0]["id"] == saved["id"]
+    assert len(items[0]["extra_screenshots"]) == 1
+    assert Path(items[0]["extra_screenshots"][0]).exists()
+
+
+def test_format_analysis_field_and_relative_path():
+    from utils.bug_analysis_expert import format_analysis_field
+    from utils.paths import PROJECT_ROOT
+
+    assert format_analysis_field(["原因一", "原因二"]) == "- 原因一\n- 原因二"
+    assert format_analysis_field("['原因A', '原因B']") == "- 原因A\n- 原因B"
+    assert format_analysis_field("单行根因") == "单行根因"
+
+    rel = bugs_router_mod._to_project_rel_posix(PROJECT_ROOT / "reports" / "runs" / "honglin" / "a.png")
+    assert rel == "reports/runs/honglin/a.png"

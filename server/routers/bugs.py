@@ -277,25 +277,54 @@ async def parse_crash_file_api(file: UploadFile = File(...)):
     return parsed
 
 
+def _collect_adhoc_screenshots(
+    screenshot_base64: Optional[str],
+    screenshots_base64: Optional[List[str]],
+    max_count: int = 4,
+) -> List[str]:
+    """合并单图与多图字段，去重并限制最多保留 max_count 张"""
+    imgs: List[str] = []
+    for raw in (screenshots_base64 or []):
+        s = (raw or "").strip()
+        if s and s not in imgs:
+            imgs.append(s)
+    if screenshot_base64 and screenshot_base64.strip():
+        s = screenshot_base64.strip()
+        if s not in imgs:
+            imgs.insert(0, s)
+    return imgs[:max_count]
+
+
+def _to_project_rel_posix(path_obj: Path) -> str:
+    """将项目内物理路径转换为跨机器友好的相对 POSIX 路径，项目外则保持 POSIX 路径"""
+    from utils.paths import PROJECT_ROOT
+
+    try:
+        return path_obj.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
+    except Exception:
+        return str(path_obj).replace("\\", "/")
+
+
 @router.post(
     "/api/bugs/analyze_adhoc",
     response_model=BugAdhocAnalyzeResponse,
     tags=["3. 缺陷治理与禅道同步"],
     summary="在线临时 AI 缺陷根因分析（不自动入库）",
-    description="复用研发级 AI 缺陷诊断引擎，对人工填写的标题、步骤、日志堆栈、崩溃摘要及现场截图进行即时研判。",
+    description="复用研发级 AI 缺陷诊断引擎，对人工填写的标题、步骤、日志堆栈、崩溃摘要及多张现场截图进行即时研判。",
 )
 def analyze_adhoc_bug_api(payload: BugAdhocAnalyzeRequest):
     """在线临时触发 AI 缺陷初诊，不写入数据库或缺陷库"""
+    images = _collect_adhoc_screenshots(payload.screenshot_base64, payload.screenshots_base64)
     if not any([
         (payload.title or "").strip(),
         (payload.step or "").strip(),
         (payload.actual_error or "").strip(),
-        (payload.screenshot_base64 or "").strip(),
+        bool(images),
     ]):
         raise HTTPException(status_code=400, detail="请至少填写标题、报错日志或上传一张现场截图")
 
     from core.vision.agent import VisionAgent
-    from utils.bug_analysis_expert import analyze_bug_expertly
+    from utils.bug_analysis_expert import analyze_bug_expertly, format_analysis_field
     from utils.zentao_sync import resolve_bug_assignee
     from config.settings import settings
 
@@ -316,13 +345,20 @@ def analyze_adhoc_bug_api(payload: BugAdhocAnalyzeRequest):
             model=analysis_model,
             bug=bug_dict,
             app_key=bug_dict["app"],
-            screenshot_base64=payload.screenshot_base64,
+            screenshot_base64=images[0] if images else None,
+            screenshots_base64=images,
         )
 
-        category = str(res_dict.get("category") or "技术定性待定").strip()
-        root_cause = str(res_dict.get("root_cause") or res_dict.get("root_cause_analysis") or res_dict.get("summary") or "暂无").strip()
-        fix_action = str(res_dict.get("fix_action") or res_dict.get("solution_patch") or "请结合案发堆栈与截图定位处理").strip()
-        recommended_assignee = str(res_dict.get("recommended_assignee") or "陈贻雄 (前端)").strip()
+        category = format_analysis_field(res_dict.get("category"), "技术定性待定")
+        root_cause = format_analysis_field(
+            res_dict.get("root_cause") or res_dict.get("root_cause_analysis") or res_dict.get("summary"),
+            "暂无",
+        )
+        fix_action = format_analysis_field(
+            res_dict.get("fix_action") or res_dict.get("solution_patch"),
+            "请结合案发堆栈与截图定位处理",
+        )
+        recommended_assignee = format_analysis_field(res_dict.get("recommended_assignee"), "陈贻雄 (前端)")
 
         resolved_assignee = recommended_assignee
         try:
@@ -378,15 +414,23 @@ def save_adhoc_bug_api(
     bug_id = _next_adhoc_bug_id(app_name, db)
     severity = normalize_severity_label(payload.severity or "Medium")
 
-    # 保存可选现场截图到对应应用的 adhoc 运行目录
+    # 保存可选现场截图（支持 1~4 张，存相对项目根路径以保障跨机可移植）
+    images = _collect_adhoc_screenshots(payload.screenshot_base64, payload.screenshots_base64)
     screenshot_rel = None
-    if payload.screenshot_base64 and payload.screenshot_base64.strip():
+    extra_screenshots: List[str] = []
+    if images:
         try:
             bugs_dir = get_run_dir(run_id, app=app_name) / "bugs"
             bugs_dir.mkdir(parents=True, exist_ok=True)
-            img_path = bugs_dir / f"{bug_id}.png"
-            if base64_to_image(payload.screenshot_base64, img_path):
-                screenshot_rel = str(img_path).replace("\\", "/")
+            for idx, img_b64 in enumerate(images, start=1):
+                fname = f"{bug_id}.png" if idx == 1 else f"{bug_id}_{idx}.png"
+                img_path = bugs_dir / fname
+                if base64_to_image(img_b64, img_path):
+                    rel_str = _to_project_rel_posix(img_path)
+                    if idx == 1:
+                        screenshot_rel = rel_str
+                    else:
+                        extra_screenshots.append(rel_str)
         except Exception as e_img:
             logger.warning(f"保存临时分析截图失败 (继续入库): {e_img}")
 
@@ -418,6 +462,7 @@ def save_adhoc_bug_api(
         "analysis_notes": (payload.analysis_notes or "").strip(),
         "remark": (payload.remark or "").strip() or None,
         "screenshot": screenshot_rel,
+        "extra_screenshots": extra_screenshots,
         "occurrences": 1,
         "date": now_date,
         "last_seen": now_date,

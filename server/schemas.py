@@ -210,7 +210,8 @@ class BugAdhocAnalyzeRequest(BaseModel):
     ui_path: str = Field(default="", description="发生模块或页面路径")
     step: str = Field(default="", description="复现步骤或操作描述")
     actual_error: str = Field(default="", description="报错日志、异常堆栈或现象描述")
-    screenshot_base64: Optional[str] = Field(default=None, description="可选现场截图（支持 data:image/...;base64,...）")
+    screenshot_base64: Optional[str] = Field(default=None, description="可选单张现场截图（向后兼容）")
+    screenshots_base64: List[str] = Field(default_factory=list, description="可选多张现场截图列表（最多 4 张，支持多图交叉对比分析）")
 
 
 class BugAdhocAnalyzeResponse(BaseModel):
@@ -236,7 +237,8 @@ class BugAdhocSaveRequest(BaseModel):
     analysis_notes: str = Field(default="", description="AI 初诊分析结论")
     assignee: str = Field(default="Unassigned", description="责任人")
     remark: Optional[str] = Field(default=None, description="人工补充备注")
-    screenshot_base64: Optional[str] = Field(default=None, description="可选现场截图 Base64")
+    screenshot_base64: Optional[str] = Field(default=None, description="可选单张现场截图 Base64（向后兼容）")
+    screenshots_base64: List[str] = Field(default_factory=list, description="可选多张现场截图 Base64 列表（最多 4 张）")
 
 
 class CrashFileParseResponse(BaseModel):
