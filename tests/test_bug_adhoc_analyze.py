@@ -256,3 +256,62 @@ def test_format_analysis_field_and_relative_path():
 
     rel = bugs_router_mod._to_project_rel_posix(PROJECT_ROOT / "reports" / "runs" / "honglin" / "a.png")
     assert rel == "reports/runs/honglin/a.png"
+
+
+def test_adhoc_history_endpoint():
+    app, TestingSessionLocal = _make_test_app_and_session()
+    client = TestClient(app)
+
+    db = TestingSessionLocal()
+    try:
+        db.add(
+            BugRecord(
+                id="BUG-20261214-001",
+                run_id="adhoc_20261214",
+                app_name="honglin",
+                title="红林手工分析问题",
+                severity="Medium",
+                status="激活",
+                assignee="陈贻雄",
+                action_type="manual_adhoc",
+            )
+        )
+        db.add(
+            BugRecord(
+                id="BUG-20261214-002",
+                run_id="explore_20261214",
+                app_name="honglin",
+                title="自动探索问题（不应出现在adhoc历史中）",
+                severity="Medium",
+                status="激活",
+                assignee="陈贻雄",
+                action_type="click",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    resp = client.get("/api/bugs/adhoc_history?app_name=honglin&limit=10")
+    assert resp.status_code == 200
+    items = resp.json()
+    assert len(items) == 1
+    assert items[0]["id"] == "BUG-20261214-001"
+
+
+def test_update_active_app_in_place_preserves_comments(monkeypatch, tmp_path: Path):
+    from config import settings as settings_mod
+
+    fake_cfg = tmp_path / "config.yaml"
+    fake_cfg.write_text(
+        '# 顶部注释\nactive_app: "zhaiwan"   # 当前激活测试的目标软件\napps:\n  zhaiwan:\n    name: 寨湾\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_mod, "PROJECT_ROOT", tmp_path)
+
+    s = settings_mod.Settings.__new__(settings_mod.Settings)
+    assert s._update_active_app_in_place("honglin") is True
+
+    updated = fake_cfg.read_text(encoding="utf-8")
+    assert '# 顶部注释' in updated
+    assert 'active_app: "honglin"   # 当前激活测试的目标软件' in updated

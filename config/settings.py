@@ -281,27 +281,71 @@ class Settings:
         self.load()
         return self
 
-    def _save_yaml_config(self) -> bool:
-        """原子级安全持久化写回 config.yaml 文件并保留备份"""
+    def _update_active_app_in_place(self, clean_key: str) -> bool:
+        """仅原位替换 config.yaml 中的 active_app 行，100% 保留全文注释与排版"""
         config_path = PROJECT_ROOT / "config.yaml"
-        bak_path = PROJECT_ROOT / "config.yaml.bak"
+        if not config_path.exists():
+            return False
+        try:
+            text = config_path.read_text(encoding="utf-8")
+            pattern = re.compile(r'^(active_app\s*:\s*)(["\']?)[^#\r\n"\']*\2([ \t]*(?:#[^\r\n]*)?)$', re.MULTILINE)
+            if not pattern.search(text):
+                return False
+            new_text = pattern.sub(rf'\g<1>"{clean_key}"\g<3>', text, count=1)
+            tmp_path = PROJECT_ROOT / "config.yaml.tmp"
+            tmp_path.write_text(new_text, encoding="utf-8")
+            os.replace(tmp_path, config_path)
+            return True
+        except Exception:
+            return False
+
+    def _save_yaml_config(self) -> bool:
+        """原子级安全持久化写回 config.yaml 文件（优先使用 ruamel.yaml 无损保留注释）"""
+        config_path = PROJECT_ROOT / "config.yaml"
         tmp_path = PROJECT_ROOT / "config.yaml.tmp"
         try:
-            # 1. 备份现有配置
-            if config_path.exists():
-                import shutil
-                shutil.copy2(config_path, bak_path)
+            # 1. 优先尝试 ruamel.yaml 往返写回，保留全部中文注释
+            wrote_with_ruamel = False
+            try:
+                from ruamel.yaml import YAML  # type: ignore
 
-            # 2. 格式化序列化到临时文件
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                yaml.dump(
-                    self._yaml_config,
-                    f,
-                    allow_unicode=True,
-                    sort_keys=False,
-                    default_flow_style=False,
-                    indent=2,
-                )
+                ryaml = YAML()
+                ryaml.preserve_quotes = True
+                ryaml.indent(mapping=2, sequence=4, offset=2)
+                if config_path.exists():
+                    with open(config_path, "r", encoding="utf-8") as rf:
+                        doc = ryaml.load(rf) or {}
+                else:
+                    doc = {}
+
+                def _sync_map(target, source):
+                    for k in list(target.keys()):
+                        if k not in source:
+                            del target[k]
+                    for k, v in source.items():
+                        if isinstance(v, dict) and isinstance(target.get(k), dict):
+                            _sync_map(target[k], v)
+                        else:
+                            target[k] = v
+
+                _sync_map(doc, self._yaml_config)
+                with open(tmp_path, "w", encoding="utf-8") as wf:
+                    ryaml.dump(doc, wf)
+                wrote_with_ruamel = True
+            except ImportError:
+                wrote_with_ruamel = False
+
+            # 2. 未安装 ruamel.yaml 时回退标准 PyYAML 序列化
+            if not wrote_with_ruamel:
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    yaml.dump(
+                        self._yaml_config,
+                        f,
+                        allow_unicode=True,
+                        sort_keys=False,
+                        default_flow_style=False,
+                        indent=2,
+                    )
 
             # 3. 原子重命名替换
             if tmp_path.exists():
@@ -397,7 +441,8 @@ class Settings:
             raise KeyError(f"项目 '{clean_key}' 不存在，无法设为默认激活项目")
 
         self._yaml_config["active_app"] = clean_key
-        self._save_yaml_config()
+        if not self._update_active_app_in_place(clean_key):
+            self._save_yaml_config()
         self.reload()
         return True
 

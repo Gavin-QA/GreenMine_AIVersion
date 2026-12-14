@@ -502,6 +502,26 @@ def save_adhoc_bug_api(
 
 
 @router.get(
+    "/api/bugs/adhoc_history",
+    response_model=List[BugResponse],
+    tags=["3. 缺陷治理与禅道同步"],
+    summary="查询通过在线 AI 缺陷分析工作台保存的历史缺陷记录",
+    description="按时间倒序返回最近通过 AI 缺陷分析工作台入库的缺陷列表，支持按应用筛选。",
+)
+def get_adhoc_bug_history_api(
+    app_name: Optional[str] = Query(default=None, description="可选：按应用代号筛选"),
+    limit: int = Query(default=30, ge=1, le=100, description="最多返回条数"),
+    db: Session = Depends(get_db),
+):
+    """查询人工在线分析并入库的历史记录"""
+    q = db.query(BugRecord).filter(BugRecord.action_type == "manual_adhoc")
+    if app_name and app_name.strip():
+        q = q.filter(BugRecord.app_name == app_name.strip())
+    items = q.order_by(BugRecord.last_seen.desc(), BugRecord.id.desc()).limit(limit).all()
+    return items
+
+
+@router.get(
     "/api/bugs/{bug_id}",
     response_model=BugResponse,
     tags=["3. 缺陷治理与禅道同步"],

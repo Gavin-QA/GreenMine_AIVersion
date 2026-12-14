@@ -271,13 +271,35 @@
               <button
                 type="button"
                 class="btn btn-primary"
-                :disabled="saving || Boolean(savedBugId)"
+                :disabled="saving || pushingZentao || Boolean(savedBugId)"
                 @click="saveToBugHub"
               >
                 <span v-if="saving">保存中...</span>
                 <span v-else-if="savedBugId">已保存：{{ savedBugId }}</span>
                 <span v-else>保存为正式缺陷</span>
               </button>
+
+              <button
+                v-if="!savedZentaoId"
+                type="button"
+                class="btn ba-btn-zentao"
+                :disabled="saving || pushingZentao"
+                @click="saveAndPushZentao"
+              >
+                <span v-if="pushingZentao">推送禅道中...</span>
+                <span v-else-if="savedBugId">一键推禅道</span>
+                <span v-else>一键保存并推禅道</span>
+              </button>
+
+              <a
+                v-if="savedZentaoId"
+                :href="savedZentaoUrl || undefined"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="ba-zentao-pill"
+              >
+                已推禅道 #{{ savedZentaoId }}
+              </a>
 
               <button
                 v-if="savedBugId"
@@ -292,6 +314,122 @@
         </div>
       </section>
     </div>
+
+    <!-- 底部：历史分析记录列表（已入库 + 本地草稿） -->
+    <section class="ba-card ba-history-section">
+      <div class="ba-card-header">
+        <div class="ba-history-tabs">
+          <span class="ba-card-title">历史分析记录</span>
+          <button
+            type="button"
+            class="ba-tab-btn"
+            :class="{ active: historyTab === 'saved' }"
+            @click="historyTab = 'saved'"
+          >
+            已入库记录 ({{ serverHistory.length }})
+          </button>
+          <button
+            type="button"
+            class="ba-tab-btn"
+            :class="{ active: historyTab === 'local' }"
+            @click="historyTab = 'local'"
+          >
+            本地分析草稿 ({{ localHistory.length }})
+          </button>
+        </div>
+        <div class="ba-result-header-actions">
+          <button
+            v-if="historyTab === 'saved'"
+            type="button"
+            class="btn btn-secondary ba-btn-xs"
+            :disabled="loadingHistory"
+            @click="fetchServerHistory"
+          >
+            {{ loadingHistory ? '刷新中...' : '刷新列表' }}
+          </button>
+          <button
+            v-else-if="localHistory.length > 0"
+            type="button"
+            class="btn btn-secondary ba-btn-xs"
+            @click="clearLocalHistory"
+          >
+            清空草稿
+          </button>
+        </div>
+      </div>
+
+      <!-- 已入库记录列表 -->
+      <div v-if="historyTab === 'saved'">
+        <div v-if="loadingHistory && !serverHistory.length" class="ba-history-empty">
+          正在加载已入库的历史分析记录...
+        </div>
+        <div v-else-if="!serverHistory.length" class="ba-history-empty">
+          暂无通过本工作台保存的正式缺陷记录。
+        </div>
+        <div v-else class="ba-history-list">
+          <div v-for="item in serverHistory" :key="item.id" class="ba-history-row">
+            <div class="ba-history-main">
+              <div class="ba-history-top">
+                <span class="ba-tag ba-tag-info">{{ item.id }}</span>
+                <span class="ba-tag ba-tag-muted">{{ getAppLabel(item.app_name) }}</span>
+                <span class="ba-history-title" :title="item.title">{{ item.title }}</span>
+              </div>
+              <div class="ba-history-meta">
+                <span>路径：{{ item.ui_path || '现场手工录入' }}</span>
+                <span>责任人：{{ item.assignee || 'Unassigned' }}</span>
+                <span v-if="item.zentao_id" class="ba-zentao-inline">禅道 #{{ item.zentao_id }}</span>
+                <span v-else class="ba-unpushed-inline">未推禅道</span>
+              </div>
+            </div>
+            <div class="ba-history-ops">
+              <button type="button" class="btn btn-secondary ba-btn-xs" @click="loadServerRecord(item)">
+                载入查看
+              </button>
+              <button
+                v-if="!item.zentao_id"
+                type="button"
+                class="btn ba-btn-zentao ba-btn-xs"
+                :disabled="rowPushingId === item.id"
+                @click="pushHistoryItemToZentao(item)"
+              >
+                {{ rowPushingId === item.id ? '推送中...' : '直推禅道' }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 本地分析草稿列表 -->
+      <div v-else>
+        <div v-if="!localHistory.length" class="ba-history-empty">
+          暂无本地分析草稿。每次点击「开始 AI 缺陷分析」后会自动保存在本机浏览器，方便随时回看。
+        </div>
+        <div v-else class="ba-history-list">
+          <div v-for="(draft, idx) in localHistory" :key="draft.uid" class="ba-history-row">
+            <div class="ba-history-main">
+              <div class="ba-history-top">
+                <span class="ba-tag ba-tag-muted">{{ getAppLabel(draft.app_name) }}</span>
+                <span v-if="draft.savedBugId" class="ba-tag ba-tag-info">{{ draft.savedBugId }}</span>
+                <span v-if="draft.zentaoId" class="ba-zentao-inline">禅道 #{{ draft.zentaoId }}</span>
+                <span class="ba-history-title" :title="draft.title">{{ draft.title || '未命名分析' }}</span>
+              </div>
+              <div class="ba-history-meta">
+                <span>{{ draft.createdAt }}</span>
+                <span>定性：{{ draft.result && draft.result.category ? draft.result.category : '-' }}</span>
+              </div>
+            </div>
+            <div class="ba-history-ops">
+              <button type="button" class="btn btn-secondary ba-btn-xs" @click="loadLocalDraft(draft)">
+                载入查看
+              </button>
+              <button type="button" class="btn btn-secondary ba-btn-xs" @click="deleteLocalDraft(idx)">
+                删除
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -305,6 +443,8 @@ export default {
     const { currentTab, options, showToast, fetchBugs } = store
 
     const MAX_SCREENSHOTS = 4
+    const LOCAL_HISTORY_KEY = 'vision_platform_adhoc_history_v1'
+    const MAX_LOCAL_HISTORY = 20
 
     const form = reactive({
       app_name: '',
@@ -330,8 +470,18 @@ export default {
 
     const analyzing = ref(false)
     const saving = ref(false)
+    const pushingZentao = ref(false)
+    const rowPushingId = ref('')
     const result = ref(null)
     const savedBugId = ref('')
+    const savedZentaoId = ref('')
+    const savedZentaoUrl = ref('')
+    const activeDraftUid = ref('')
+
+    const historyTab = ref('saved')
+    const loadingHistory = ref(false)
+    const serverHistory = ref([])
+    const localHistory = ref([])
 
     const appList = computed(() => (options && Array.isArray(options.apps) ? options.apps : []))
 
@@ -363,9 +513,160 @@ export default {
       crashParseInfo.value = null
       result.value = null
       savedBugId.value = ''
+      savedZentaoId.value = ''
+      savedZentaoUrl.value = ''
+      activeDraftUid.value = ''
       saveForm.severity = 'Medium'
       saveForm.assignee = ''
       saveForm.remark = ''
+    }
+
+    function getAppLabel(appKey) {
+      const found = appList.value.find((a) => a.key === appKey)
+      return found ? (found.short_name || found.name || appKey) : (appKey || '未知项目')
+    }
+
+    function loadLocalHistoryFromStorage() {
+      try {
+        const raw = localStorage.getItem(LOCAL_HISTORY_KEY)
+        if (!raw) return
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) {
+          localHistory.value = parsed.slice(0, MAX_LOCAL_HISTORY)
+        }
+      } catch (e) {
+        localHistory.value = []
+      }
+    }
+
+    function persistLocalHistory() {
+      try {
+        localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(localHistory.value.slice(0, MAX_LOCAL_HISTORY)))
+      } catch (e) {}
+    }
+
+    function recordLocalDraft(diagData) {
+      const uid = `draft_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+      const now = new Date()
+      const pad = (n) => String(n).padStart(2, '0')
+      const createdAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
+      const entry = {
+        uid,
+        createdAt,
+        app_name: form.app_name || diagData.app_name || 'zhaiwan',
+        title: form.title.trim() || '现场临时排查缺陷',
+        ui_path: form.ui_path.trim(),
+        step: form.step.trim(),
+        actual_error: form.actual_error.trim(),
+        result: { ...diagData },
+        severity: saveForm.severity,
+        assignee: saveForm.assignee,
+        remark: saveForm.remark,
+        savedBugId: '',
+        zentaoId: '',
+        zentaoUrl: '',
+      }
+      localHistory.value.unshift(entry)
+      if (localHistory.value.length > MAX_LOCAL_HISTORY) {
+        localHistory.value = localHistory.value.slice(0, MAX_LOCAL_HISTORY)
+      }
+      activeDraftUid.value = uid
+      persistLocalHistory()
+    }
+
+    function syncActiveDraftState(patch) {
+      if (!activeDraftUid.value) return
+      const target = localHistory.value.find((d) => d.uid === activeDraftUid.value)
+      if (target) {
+        Object.assign(target, patch)
+        persistLocalHistory()
+      }
+    }
+
+    async function fetchServerHistory() {
+      loadingHistory.value = true
+      try {
+        const resp = await fetch('/api/bugs/adhoc_history?limit=30')
+        if (resp.ok) {
+          const data = await resp.json()
+          serverHistory.value = Array.isArray(data) ? data : []
+        }
+      } catch (e) {
+        // 静默忽略网络抖动
+      } finally {
+        loadingHistory.value = false
+      }
+    }
+
+    function parseAnalysisNotesToResult(item) {
+      const md = String(item.analysis_notes || '').trim()
+      const extract = (label) => {
+        const re = new RegExp(`\\*\\*【${label}】\\*\\*\\s*([\\s\\S]*?)(?=\\n\\n\\*\\*【|$)`)
+        const m = md.match(re)
+        return m ? m[1].trim() : ''
+      }
+      return {
+        app_name: item.app_name || 'zhaiwan',
+        model_used: '历史归档结论',
+        category: extract('问题定性') || '已归档缺陷',
+        root_cause: extract('直接根因') || md || '暂无记录',
+        fix_action: extract('修复建议') || '请查看原始诊断全文',
+        recommended_assignee: extract('建议指派') || item.assignee || 'Unassigned',
+        resolved_assignee: item.assignee || 'Unassigned',
+        analysis_notes: md || '暂无诊断原文',
+      }
+    }
+
+    function loadServerRecord(item) {
+      form.app_name = item.app_name || form.app_name
+      form.title = item.title || ''
+      form.ui_path = item.ui_path || ''
+      form.step = item.step || ''
+      form.actual_error = item.actual_error || ''
+      screenshots.value = []
+      crashParseInfo.value = null
+      result.value = parseAnalysisNotesToResult(item)
+      saveForm.severity = item.severity || 'Medium'
+      saveForm.assignee = item.assignee || ''
+      saveForm.remark = item.remark || ''
+      savedBugId.value = item.id || ''
+      savedZentaoId.value = item.zentao_id || ''
+      savedZentaoUrl.value = ''
+      activeDraftUid.value = ''
+      showToast('已载入历史缺陷', `已回填 ${item.id} 的现场信息与诊断结论`, 'info', 2500)
+    }
+
+    function loadLocalDraft(draft) {
+      form.app_name = draft.app_name || form.app_name
+      form.title = draft.title || ''
+      form.ui_path = draft.ui_path || ''
+      form.step = draft.step || ''
+      form.actual_error = draft.actual_error || ''
+      screenshots.value = []
+      crashParseInfo.value = null
+      result.value = draft.result ? { ...draft.result } : null
+      saveForm.severity = draft.severity || 'Medium'
+      saveForm.assignee = draft.assignee || ''
+      saveForm.remark = draft.remark || ''
+      savedBugId.value = draft.savedBugId || ''
+      savedZentaoId.value = draft.zentaoId || ''
+      savedZentaoUrl.value = draft.zentaoUrl || ''
+      activeDraftUid.value = draft.uid
+      showToast('已载入本地草稿', '已恢复该次分析的文本现场与诊断结果', 'info', 2500)
+    }
+
+    function deleteLocalDraft(idx) {
+      const removed = localHistory.value.splice(idx, 1)[0]
+      if (removed && removed.uid === activeDraftUid.value) {
+        activeDraftUid.value = ''
+      }
+      persistLocalHistory()
+    }
+
+    function clearLocalHistory() {
+      localHistory.value = []
+      activeDraftUid.value = ''
+      persistLocalHistory()
     }
 
     function triggerCrashFilePick() {
@@ -498,15 +799,25 @@ export default {
 
     onMounted(() => {
       window.addEventListener('paste', handleGlobalPaste)
+      loadLocalHistoryFromStorage()
+      fetchServerHistory()
     })
     onUnmounted(() => {
       window.removeEventListener('paste', handleGlobalPaste)
+    })
+
+    watch(currentTab, (tab) => {
+      if (tab === 'bug_analyze') {
+        fetchServerHistory()
+      }
     })
 
     async function runAdhocAnalyze() {
       if (!canAnalyze.value || analyzing.value) return
       analyzing.value = true
       savedBugId.value = ''
+      savedZentaoId.value = ''
+      savedZentaoUrl.value = ''
       try {
         const imgList = screenshots.value.map((s) => s.dataUrl)
         const resp = await fetch('/api/bugs/analyze_adhoc', {
@@ -533,6 +844,7 @@ export default {
         } else {
           saveForm.severity = 'Medium'
         }
+        recordLocalDraft(data)
         showToast('AI 诊断完成', `已由 ${data.model_used} 生成根因与修复建议`, 'success', 4000)
       } catch (err) {
         showToast('AI 分析失败', err.message || String(err), 'error', 6000)
@@ -551,8 +863,10 @@ export default {
       }
     }
 
-    async function saveToBugHub() {
-      if (!result.value || saving.value || savedBugId.value) return
+    async function saveToBugHub({ silent = false } = {}) {
+      if (!result.value) return null
+      if (savedBugId.value) return savedBugId.value
+      if (saving.value) return null
       saving.value = true
       try {
         const imgList = screenshots.value.map((s) => s.dataUrl)
@@ -578,14 +892,88 @@ export default {
           throw new Error(data.detail || `保存失败 (${resp.status})`)
         }
         savedBugId.value = data.id
-        showToast('已入库', `缺陷 ${data.id} 已保存至缺陷治理中枢`, 'success', 5000)
+        syncActiveDraftState({
+          savedBugId: data.id,
+          severity: saveForm.severity,
+          assignee: saveForm.assignee,
+          remark: saveForm.remark,
+        })
+        if (!silent) {
+          showToast('已入库', `缺陷 ${data.id} 已保存至缺陷治理中枢`, 'success', 5000)
+        }
+        fetchServerHistory()
+        if (typeof fetchBugs === 'function') {
+          fetchBugs({ resetPage: true })
+        }
+        return data.id
+      } catch (err) {
+        showToast('保存失败', err.message || String(err), 'error', 6000)
+        return null
+      } finally {
+        saving.value = false
+      }
+    }
+
+    async function pushBugIdToZentao(bugId) {
+      const resp = await fetch(`/api/bugs/${encodeURIComponent(bugId)}/sync_zentao`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      })
+      const data = await resp.json()
+      if (!resp.ok) {
+        throw new Error(data.detail || `禅道推单失败 (${resp.status})`)
+      }
+      return data
+    }
+
+    async function saveAndPushZentao() {
+      if (!result.value || pushingZentao.value || savedZentaoId.value) return
+      let bugId = savedBugId.value
+      if (!bugId) {
+        bugId = await saveToBugHub({ silent: true })
+        if (!bugId) return
+      }
+      pushingZentao.value = true
+      try {
+        const res = await pushBugIdToZentao(bugId)
+        savedZentaoId.value = String(res.zentao_id || '')
+        savedZentaoUrl.value = res.zentao_url || ''
+        syncActiveDraftState({
+          savedBugId: bugId,
+          zentaoId: savedZentaoId.value,
+          zentaoUrl: savedZentaoUrl.value,
+        })
+        showToast('已直推禅道', `缺陷 ${bugId} 已同步生成禅道工单 #${savedZentaoId.value}`, 'success', 6000)
+        fetchServerHistory()
         if (typeof fetchBugs === 'function') {
           fetchBugs({ resetPage: true })
         }
       } catch (err) {
-        showToast('保存失败', err.message || String(err), 'error', 6000)
+        showToast('禅道推单失败', err.message || String(err), 'error', 6000)
       } finally {
-        saving.value = false
+        pushingZentao.value = false
+      }
+    }
+
+    async function pushHistoryItemToZentao(item) {
+      if (!item || !item.id || rowPushingId.value) return
+      rowPushingId.value = item.id
+      try {
+        const res = await pushBugIdToZentao(item.id)
+        item.zentao_id = String(res.zentao_id || '')
+        if (savedBugId.value === item.id) {
+          savedZentaoId.value = item.zentao_id
+          savedZentaoUrl.value = res.zentao_url || ''
+        }
+        showToast('已直推禅道', `缺陷 ${item.id} 已同步生成禅道工单 #${item.zentao_id}`, 'success', 5000)
+        if (typeof fetchBugs === 'function') {
+          fetchBugs({ resetPage: true })
+        }
+      } catch (err) {
+        showToast('禅道推单失败', err.message || String(err), 'error', 6000)
+      } finally {
+        rowPushingId.value = ''
       }
     }
 
@@ -611,10 +999,19 @@ export default {
       crashParseInfo,
       analyzing,
       saving,
+      pushingZentao,
+      rowPushingId,
       result,
       savedBugId,
+      savedZentaoId,
+      savedZentaoUrl,
+      historyTab,
+      loadingHistory,
+      serverHistory,
+      localHistory,
       canAnalyze,
       resetForm,
+      getAppLabel,
       triggerCrashFilePick,
       onCrashFileSelected,
       onCrashDrop,
@@ -626,6 +1023,13 @@ export default {
       runAdhocAnalyze,
       copyMarkdown,
       saveToBugHub,
+      saveAndPushZentao,
+      fetchServerHistory,
+      loadServerRecord,
+      loadLocalDraft,
+      deleteLocalDraft,
+      clearLocalHistory,
+      pushHistoryItemToZentao,
       goToBugsHub,
     }
   },
@@ -1126,5 +1530,137 @@ export default {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.ba-btn-zentao {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.ba-btn-zentao:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.28);
+  border-color: rgba(16, 185, 129, 0.65);
+}
+
+.ba-zentao-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.ba-history-section {
+  margin-top: 2px;
+}
+
+.ba-history-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ba-tab-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: rgba(15, 23, 42, 0.45);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ba-tab-btn.active {
+  background: rgba(99, 102, 241, 0.2);
+  color: var(--accent-cyan);
+  border-color: rgba(129, 140, 248, 0.45);
+  font-weight: 600;
+}
+
+.ba-history-empty {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ba-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ba-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid var(--border-color);
+}
+
+.ba-history-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ba-history-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ba-history-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 560px;
+}
+
+.ba-history-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.ba-tag-muted {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+}
+
+.ba-zentao-inline {
+  color: #6ee7b7;
+  font-weight: 600;
+}
+
+.ba-unpushed-inline {
+  color: #fbbf24;
+}
+
+.ba-history-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 </style>
